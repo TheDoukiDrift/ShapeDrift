@@ -8,6 +8,10 @@
 -- Файл идемпотентен: все объекты создаются через IF NOT EXISTS, поэтому
 -- повторный запуск не меняет уже существующие таблицы и данные.
 -- Денежные суммы хранятся только в NUMERIC, никогда в FLOAT.
+--
+-- Схема приведена ко 2НФ; оставшиеся денормализации (снимки в order_items,
+-- orders.total, users.points_balance) обоснованы в docs/normalization.md и
+-- не являются нарушением 2НФ.
 -- =============================================================================
 
 
@@ -69,12 +73,16 @@ COMMENT ON COLUMN products.is_published IS
 
 -- -----------------------------------------------------------------------------
 -- 3. product_variants — варианты «материал × цвет»
+--
+-- Подпись «материал / цвет» отдельным столбцом не хранится: label зависел
+-- только от (material, color) — части потенциального ключа
+-- UNIQUE (product_id, material, color), — и это нарушало 2НФ.
+-- Приложение выводит подпись как material || ' / ' || color при чтении.
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS product_variants (
     id         BIGINT        GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     product_id BIGINT        NOT NULL
                    REFERENCES products (id) ON DELETE CASCADE,
-    label      TEXT          NOT NULL,
     material   TEXT          NOT NULL,
     color      TEXT          NOT NULL,
     stock      INTEGER       NOT NULL DEFAULT 0,
@@ -90,14 +98,12 @@ CREATE TABLE IF NOT EXISTS product_variants (
     -- открыт: проверяется только, что материал указан, а не пустая строка.
     CONSTRAINT product_variants_material_not_blank
         CHECK (btrim(material) <> ''),
-    CONSTRAINT product_variants_label_not_blank CHECK (btrim(label) <> ''),
     CONSTRAINT product_variants_color_not_blank CHECK (btrim(color) <> '')
 );
 
-COMMENT ON TABLE  product_variants IS 'Варианты изделия: материал, цвет, остаток и цена';
-COMMENT ON COLUMN product_variants.label IS
-    'Денормализованная подпись «материал / цвет»: приложение обязано '
-    'генерировать её из material и color, а не задавать вручную';
+COMMENT ON TABLE  product_variants IS
+    'Варианты изделия: материал, цвет, остаток и цена; подпись «материал / цвет» '
+    'вычисляется приложением как material || '' / '' || color и не хранится';
 COMMENT ON COLUMN product_variants.material IS
     'Материал печати: PLA, PETG, ABS, TPU, смолы — список не ограничен';
 COMMENT ON COLUMN product_variants.stock IS 'Остаток на складе, не может быть отрицательным';
@@ -230,11 +236,13 @@ COMMENT ON COLUMN order_items.price IS 'Цена одной штуки в руб
 
 -- -----------------------------------------------------------------------------
 -- 9. points_ledger — история баллов
+--
+-- user_id в таблице не хранится: он зависел только от order_id — части
+-- потенциального ключа UNIQUE (order_id, kind), — и это нарушало 2НФ.
+-- Покупатель определяется JOIN'ом points_ledger.order_id → orders.user_id.
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS points_ledger (
     id         BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    user_id    BIGINT      NOT NULL
-                   REFERENCES users (id) ON DELETE CASCADE,
     order_id   BIGINT      NOT NULL
                    REFERENCES orders (id) ON DELETE CASCADE,
     kind       TEXT        NOT NULL,
@@ -252,7 +260,11 @@ CREATE TABLE IF NOT EXISTS points_ledger (
     )
 );
 
-COMMENT ON TABLE  points_ledger IS 'Операции с баллами: списание, начисление и возврат по заказу';
+COMMENT ON TABLE  points_ledger IS
+    'Операции с баллами: списание, начисление и возврат по заказу; '
+    'покупатель определяется через JOIN orders ON orders.id = points_ledger.order_id';
+COMMENT ON COLUMN points_ledger.order_id IS
+    'Заказ, к которому относится операция; покупатель — orders.user_id через JOIN';
 COMMENT ON COLUMN points_ledger.kind IS 'spend — списание, earn — начисление, refund — возврат';
 COMMENT ON COLUMN points_ledger.amount IS 'Сумма со знаком: списание отрицательное, остальные положительные';
 
@@ -294,4 +306,9 @@ CREATE INDEX IF NOT EXISTS idx_orders_status       ON orders (status);
 CREATE INDEX IF NOT EXISTS idx_order_items_order_id   ON order_items (order_id);
 -- Возврат остатка и запрет удаления варианта, который уже продавали.
 CREATE INDEX IF NOT EXISTS idx_order_items_variant_id ON order_items (variant_id);
-CREATE INDEX IF NOT EXISTS idx_points_ledger_user_id  ON points_ledger (user_id, created_at DESC);
+
+-- История баллов покупателя выбирается JOIN'ом points_ledger → orders по
+-- order_id: отдельный индекс по покупателю в points_ledger не нужен, потому
+-- что user_id в таблице не хранится (устранена частичная зависимость от
+-- order_id). Для соединения работает idx_orders_user_created, для поиска
+-- операций заказа — UNIQUE (order_id, kind).
