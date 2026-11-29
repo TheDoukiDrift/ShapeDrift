@@ -36,3 +36,4 @@ docs/*
 # Системное
 .DS_Store
 *.swp
+.playwright-mcp/
