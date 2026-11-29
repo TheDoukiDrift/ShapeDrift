@@ -1,0 +1,29 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Секреты и локальная конфигурация
+.env
+!.env.example
+
+# Пользовательские загрузки (каталог должен существовать в репозитории)
+frontend/static/uploads/*
+!frontend/static/uploads/.gitkeep
+
+# Инструменты (сюда кладётся бинарник Tailwind CLI)
+tools/
+
+# Документация (в репозитории остаётся только docs/README.md)
+docs/*
+!docs/README.md
+
+# Дампы БД и бэкапы
+*.dump
+*.sql.gz
+*.bak
+
+# Системное
+.DS_Store
+*.swp
