@@ -41,9 +41,11 @@ CREATE TABLE IF NOT EXISTS products (
     description    TEXT,
     description_en TEXT,
     category       TEXT          NOT NULL,
+    brand          TEXT,
     sku            TEXT          NOT NULL UNIQUE,
-    price          NUMERIC(10,2) NOT NULL,
+    price          NUMERIC(12,2) NOT NULL,
     photo          TEXT,
+    is_published   BOOLEAN       NOT NULL DEFAULT TRUE,
     created_at     TIMESTAMPTZ   NOT NULL DEFAULT now(),
 
     CONSTRAINT products_name_not_blank CHECK (btrim(name) <> ''),
@@ -56,9 +58,13 @@ COMMENT ON TABLE  products IS 'Карточка 3D-печатного издел
 COMMENT ON COLUMN products.name IS 'Название изделия на русском языке';
 COMMENT ON COLUMN products.name_en IS 'Название на английском, NULL — показывается русское';
 COMMENT ON COLUMN products.category IS 'Категория изделия: ваза, подставка, декор и т. п.';
+COMMENT ON COLUMN products.brand IS
+    'Бренд или дизайнер изделия, NULL — автор не указан; форма товара в админке шлёт это поле';
 COMMENT ON COLUMN products.sku IS 'Код модели, уникальный и используется в поиске';
 COMMENT ON COLUMN products.price IS 'Базовая цена модели, если у варианта нет своей цены';
 COMMENT ON COLUMN products.photo IS 'Имя файла фотографии в каталоге статики';
+COMMENT ON COLUMN products.is_published IS
+    'FALSE — товар скрыт: не показывается в каталоге и не добавляется в корзину';
 
 
 -- -----------------------------------------------------------------------------
@@ -72,7 +78,7 @@ CREATE TABLE IF NOT EXISTS product_variants (
     material   TEXT          NOT NULL,
     color      TEXT          NOT NULL,
     stock      INTEGER       NOT NULL DEFAULT 0,
-    price      NUMERIC(10,2),
+    price      NUMERIC(12,2),
 
     -- Одно сочетание материала и цвета встречается у модели только один раз.
     CONSTRAINT product_variants_unique_combo UNIQUE (product_id, material, color),
@@ -80,15 +86,20 @@ CREATE TABLE IF NOT EXISTS product_variants (
     -- NULL означает «действует базовая цена товара», а не бесплатный вариант.
     CONSTRAINT product_variants_price_positive
         CHECK (price IS NULL OR price > 0),
-    CONSTRAINT product_variants_material_allowed
-        CHECK (material IN ('PLA', 'PETG', 'ABS')),
+    -- Ассортимент материалов расширяется (TPU, смолы и пр.), поэтому список
+    -- открыт: проверяется только, что материал указан, а не пустая строка.
+    CONSTRAINT product_variants_material_not_blank
+        CHECK (btrim(material) <> ''),
     CONSTRAINT product_variants_label_not_blank CHECK (btrim(label) <> ''),
     CONSTRAINT product_variants_color_not_blank CHECK (btrim(color) <> '')
 );
 
 COMMENT ON TABLE  product_variants IS 'Варианты изделия: материал, цвет, остаток и цена';
-COMMENT ON COLUMN product_variants.label IS 'Подпись для покупателя, например ''PLA / серый''';
-COMMENT ON COLUMN product_variants.material IS 'Материал печати: PLA, PETG или ABS';
+COMMENT ON COLUMN product_variants.label IS
+    'Денормализованная подпись «материал / цвет»: приложение обязано '
+    'генерировать её из material и color, а не задавать вручную';
+COMMENT ON COLUMN product_variants.material IS
+    'Материал печати: PLA, PETG, ABS, TPU, смолы — список не ограничен';
 COMMENT ON COLUMN product_variants.stock IS 'Остаток на складе, не может быть отрицательным';
 COMMENT ON COLUMN product_variants.price IS
     'Цена варианта, NULL — берётся products.price через COALESCE(v.price, p.price)';
@@ -119,7 +130,7 @@ COMMENT ON COLUMN cart_items.qty IS 'Количество штук, от 1 до 
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS guest_carts (
     id             UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-    merged_user_id BIGINT      REFERENCES users (id) ON DELETE SET NULL,
+    merged_user_id BIGINT      REFERENCES users (id) ON DELETE RESTRICT,
     expires_at     TIMESTAMPTZ NOT NULL DEFAULT (now() + INTERVAL '8 hours'),
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
 
@@ -129,7 +140,8 @@ CREATE TABLE IF NOT EXISTS guest_carts (
 COMMENT ON TABLE  guest_carts IS 'Гостевая корзина, привязанная к случайному идентификатору из cookie';
 COMMENT ON COLUMN guest_carts.id IS 'Случайный токен корзины, попадает в подписанную cookie';
 COMMENT ON COLUMN guest_carts.merged_user_id IS
-    'Покупатель, к которому корзина уже перенесена, защищает от повторного слияния';
+    'Покупатель, к которому корзина уже перенесена, защищает от повторного слияния; '
+    'ON DELETE RESTRICT — SET NULL стёр бы отметку и разрешил слить корзину повторно';
 COMMENT ON COLUMN guest_carts.expires_at IS 'Срок действия: 8 часов с момента создания или изменения';
 
 
@@ -158,8 +170,10 @@ CREATE TABLE IF NOT EXISTS orders (
     id             BIGINT        GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     user_id        BIGINT        NOT NULL
                        REFERENCES users (id) ON DELETE RESTRICT,
+    recipient_name TEXT          NOT NULL,
+    address        TEXT          NOT NULL,
     status         TEXT          NOT NULL DEFAULT 'new',
-    total          NUMERIC(10,2) NOT NULL,
+    total          NUMERIC(12,2) NOT NULL,
     points_spent   INTEGER       NOT NULL DEFAULT 0,
     points_earned  INTEGER       NOT NULL DEFAULT 0,
     checkout_token UUID          NOT NULL UNIQUE,
@@ -168,12 +182,16 @@ CREATE TABLE IF NOT EXISTS orders (
     CONSTRAINT orders_status_allowed
         CHECK (status IN ('new', 'accepted', 'completed', 'rejected', 'cancelled')),
     CONSTRAINT orders_total_nonneg    CHECK (total >= 0),
-    CONSTRAINT orders_points_nonneg   CHECK (points_spent >= 0 AND points_earned >= 0)
+    CONSTRAINT orders_points_nonneg   CHECK (points_spent >= 0 AND points_earned >= 0),
+    CONSTRAINT orders_recipient_not_blank CHECK (btrim(recipient_name) <> ''),
+    CONSTRAINT orders_address_not_blank   CHECK (btrim(address) <> '')
 );
 
-COMMENT ON TABLE  orders IS 'Заказ покупателя: состояние, итоговая сумма и движение баллов';
+COMMENT ON TABLE  orders IS 'Заказ покупателя: получатель, адрес, состояние, итоговая сумма и движение баллов';
 COMMENT ON COLUMN orders.status IS 'new — новый, accepted — принят, completed — выполнен, rejected/cancelled — отказ';
-COMMENT ON COLUMN orders.total IS 'Итоговая сумма заказа, рассчитанная сервером';
+COMMENT ON COLUMN orders.recipient_name IS 'Имя получателя заказа, введённое на форме оформления';
+COMMENT ON COLUMN orders.address IS 'Адрес доставки заказа, введённый на форме оформления';
+COMMENT ON COLUMN orders.total IS 'Итоговая сумма заказа в рублях, рассчитанная сервером';
 COMMENT ON COLUMN orders.checkout_token IS
     'Токен формы оформления, UNIQUE не даёт создать второй заказ при повторной отправке';
 COMMENT ON COLUMN orders.user_id IS
@@ -187,10 +205,12 @@ CREATE TABLE IF NOT EXISTS order_items (
     id            BIGINT        GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     order_id      BIGINT        NOT NULL
                       REFERENCES orders (id) ON DELETE CASCADE,
+    variant_id    BIGINT        NOT NULL
+                      REFERENCES product_variants (id) ON DELETE RESTRICT,
     product_name  TEXT          NOT NULL,
     variant_label TEXT          NOT NULL,
     photo         TEXT,
-    price         NUMERIC(10,2) NOT NULL,
+    price         NUMERIC(12,2) NOT NULL,
     qty           INTEGER       NOT NULL,
 
     CONSTRAINT order_items_price_nonneg CHECK (price >= 0),
@@ -198,10 +218,14 @@ CREATE TABLE IF NOT EXISTS order_items (
 );
 
 COMMENT ON TABLE  order_items IS
-    'Позиции заказа: снимок названия, варианта, фото и цены на момент покупки';
+    'Позиции заказа: ссылка на вариант и снимок названия, варианта, фото и цены на момент покупки';
+COMMENT ON COLUMN order_items.variant_id IS
+    'Вариант, который купили: по нему возвращается остаток при отмене или отклонении заказа; '
+    'ON DELETE RESTRICT — вариант из истории заказов удалить нельзя';
 COMMENT ON COLUMN order_items.product_name IS 'Название изделия на момент оформления';
 COMMENT ON COLUMN order_items.variant_label IS 'Подпись варианта на момент оформления';
-COMMENT ON COLUMN order_items.price IS 'Цена одной штуки с учётом цены варианта';
+COMMENT ON COLUMN order_items.photo IS 'Фото изделия на момент оформления, NULL — фото не было';
+COMMENT ON COLUMN order_items.price IS 'Цена одной штуки в рублях с учётом цены варианта';
 
 
 -- -----------------------------------------------------------------------------
@@ -246,6 +270,10 @@ COMMENT ON COLUMN points_ledger.amount IS 'Сумма со знаком: спи�
 -- =============================================================================
 
 -- Поиск по названию и коду модели в каталоге.
+-- Поиск в приложении идёт через ILIKE '%…%', а B-tree для такого шаблона не
+-- используется: индекс оставлен для сортировки по name, точного равенства и
+-- префиксного LIKE 'abc%'. Полнотекстовому поиску по подстроке нужен pg_trgm
+-- (GIN/GiST по триграммам) — добавляется позже, если он понадобится.
 -- UNIQUE(sku) уже создаёт индекс по products.sku, отдельный не нужен.
 CREATE INDEX IF NOT EXISTS idx_products_name     ON products (name);
 CREATE INDEX IF NOT EXISTS idx_products_category ON products (category);
@@ -263,5 +291,7 @@ CREATE INDEX IF NOT EXISTS idx_orders_user_created ON orders (user_id, created_a
 CREATE INDEX IF NOT EXISTS idx_orders_status       ON orders (status);
 
 -- Позиции заказа и история баллов покупателя.
-CREATE INDEX IF NOT EXISTS idx_order_items_order_id  ON order_items (order_id);
-CREATE INDEX IF NOT EXISTS idx_points_ledger_user_id ON points_ledger (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_order_items_order_id   ON order_items (order_id);
+-- Возврат остатка и запрет удаления варианта, который уже продавали.
+CREATE INDEX IF NOT EXISTS idx_order_items_variant_id ON order_items (variant_id);
+CREATE INDEX IF NOT EXISTS idx_points_ledger_user_id  ON points_ledger (user_id, created_at DESC);

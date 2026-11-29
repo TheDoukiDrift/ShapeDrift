@@ -85,7 +85,16 @@ def load_database_url() -> str:
 
 def database_name(dsn: str) -> str:
     """Возвращает имя базы из строки подключения."""
-    params = conninfo_to_dict(dsn)
+    try:
+        params = conninfo_to_dict(dsn)
+    except psycopg.Error as exc:
+        # Битый DSN psycopg отвергает ещё при разборе строки (ProgrammingError),
+        # до любого подключения: показываем подсказку, а не трассировку.
+        fail(
+            f"не удалось разобрать DATABASE_URL: {str(exc).strip()}\n"
+            "       Ожидается строка вида:\n"
+            "       postgresql://user:password@localhost:5432/shapedrift"
+        )
     name = params.get("dbname") or params.get("database")
     if not name:
         fail("в DATABASE_URL не указано имя базы данных (dbname)")
@@ -115,17 +124,32 @@ def create_database(dsn: str) -> None:
     """
     name = database_name(dsn)
 
+    # Ошибки ловятся по фазам: подключение к служебной базе и выполнение
+    # CREATE DATABASE — разные причины с разными подсказками. Ловится
+    # psycopg.Error целиком: битый DSN даёт ProgrammingError, а нехватка
+    # прав на CREATE DATABASE — InsufficientPrivilege, и ни то, ни другое
+    # не является OperationalError.
     try:
-        with psycopg.connect(admin_dsn(dsn), autocommit=True) as conn:
+        conn = psycopg.connect(admin_dsn(dsn), autocommit=True)
+    except psycopg.Error as exc:
+        fail(
+            f"не удалось подключиться к служебной базе postgres: {exc}\n"
+            "       Проверьте, что сервер PostgreSQL запущен, а строка подключения\n"
+            "       DATABASE_URL в .env указана верно."
+        )
+
+    try:
+        with conn:
             if database_exists(conn, name):
                 print(f"База {name}: уже существует")
                 return
             conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
             print(f"База {name}: создана")
-    except psycopg.OperationalError as exc:
+    except psycopg.Error as exc:
         fail(
-            f"не удалось подключиться к служебной базе postgres: {exc}\n"
-            "       Проверьте, что сервер PostgreSQL запущен, а логин и пароль в .env верны."
+            f"не удалось создать базу {name}: {exc}\n"
+            "       Нужны права CREATEDB у пользователя из DATABASE_URL,\n"
+            "       либо создайте базу вручную и запустите скрипт без --create-db."
         )
 
 
@@ -152,8 +176,14 @@ def apply_sql_file(
     # запросом и PostgreSQL выполняет все операторы за один вызов.
     try:
         conn.execute(script)
+    except psycopg.OperationalError as exc:
+        fail(
+            f"соединение с базой потеряно при применении {path.name}: {exc}\n"
+            "       Проверьте, что сервер PostgreSQL работает и не перезапускался,\n"
+            "       затем запустите скрипт ещё раз."
+        )
     except psycopg.Error as exc:
-        fail(f"ошибка при выполнении {path.name}: {exc}")
+        fail(f"ошибка применения схемы {path.name}: {exc}")
 
     after = table_names(conn)
     created = sorted(after - before)
@@ -173,6 +203,26 @@ def verify(conn: psycopg.Connection) -> None:
     if missing:
         fail(f"после выполнения SQL не созданы таблицы: {', '.join(missing)}")
     print(f"Проверка: все {len(EXPECTED_TABLES)} таблиц на месте")
+
+
+def report_connection_error(exc: psycopg.Error, dsn: str, name: str) -> None:
+    """Понятное сообщение для ошибки подключения к рабочей базе.
+
+    Отдельно подсказываем про --create-db: у ошибок соединения psycopg
+    не заполняет sqlstate, поэтому спрашиваем pg_database напрямую.
+    """
+    try:
+        with psycopg.connect(admin_dsn(dsn), autocommit=True) as admin_conn:
+            missing = not database_exists(admin_conn, name)
+    except psycopg.Error:
+        missing = False  # служебная база тоже недоступна, причина другая
+
+    if missing:
+        fail(
+            f"базы {name} не существует.\n"
+            "       Создайте её командой: python scripts/init_db.py --create-db"
+        )
+    fail(f"не удалось подключиться к базе {name}: {exc}")
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -200,27 +250,28 @@ def main(argv: list[str] | None = None) -> int:
     if args.create_db:
         create_database(dsn)
 
+    # Фазы разделены намеренно: разорванное соединение посреди SQL не должно
+    # выглядеть как «не удалось подключиться» — это разные проблемы и разные
+    # подсказки пользователю.
     try:
-        with psycopg.connect(dsn) as conn:
+        conn = psycopg.connect(dsn)
+    except psycopg.Error as exc:
+        report_connection_error(exc, dsn, name)
+
+    try:
+        with conn:
             print(f"Подключение к базе {name}: установлено")
             for filename, expected_tables in SQL_FILES:
                 apply_sql_file(conn, filename, expected_tables)
             verify(conn)
     except psycopg.OperationalError as exc:
-        # Отдельно подсказываем про --create-db: у ошибок соединения psycopg
-        # не заполняет sqlstate, поэтому спрашиваем pg_database напрямую.
-        try:
-            with psycopg.connect(admin_dsn(dsn), autocommit=True) as admin_conn:
-                missing = not database_exists(admin_conn, name)
-        except psycopg.OperationalError:
-            missing = False  # служебная база тоже недоступна, причина другая
-
-        if missing:
-            fail(
-                f"базы {name} не существует.\n"
-                "       Создайте её командой: python scripts/init_db.py --create-db"
-            )
-        fail(f"не удалось подключиться к базе {name}: {exc}")
+        # Соединение оборвалось уже после успешного подключения.
+        fail(
+            f"соединение с базой {name} потеряно при применении схемы: {exc}\n"
+            "       Проверьте, что сервер PostgreSQL работает и не перезапускался."
+        )
+    except psycopg.Error as exc:
+        fail(f"ошибка применения схемы к базе {name}: {exc}")
 
     print(f"База {name}: таблицы готовы")
     return 0
