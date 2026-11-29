@@ -1,0 +1,10 @@
+fastapi>=0.115
+uvicorn[standard]>=0.34
+jinja2>=3.1
+python-multipart>=0.0.20
+psycopg[binary]>=3.2
+python-dotenv>=1.0
+itsdangerous>=2.2
+pillow>=11.0
+httpx>=0.28
+pytest>=8.3

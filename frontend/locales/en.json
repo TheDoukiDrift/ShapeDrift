@@ -1,0 +1,17 @@
+{
+  "site_name": "ShapeDrift",
+  "nav_catalog": "Catalog",
+  "nav_cart": "Cart",
+  "nav_orders": "Orders",
+  "nav_login": "Sign in",
+  "nav_register": "Sign up",
+  "nav_logout": "Sign out",
+  "nav_admin": "Admin panel",
+  "catalog_title": "Catalog of products and services",
+  "catalog_search": "Search",
+  "catalog_empty": "Nothing found for your query",
+  "cart_title": "Cart",
+  "cart_empty": "Your cart is empty",
+  "common_language": "Language",
+  "footer_rights": "Training project. All rights reserved."
+}
