@@ -6,6 +6,10 @@
 <section class="panel" aria-labelledby="cart-title">
   <h1 id="cart-title">{{ t('cart.title') }}</h1>
 
+  {% if error %}
+  <p role="alert" class="form-error">{{ error }}</p>
+  {% endif %}
+
   {% if lines %}
   <table class="table cart-table">
     <caption class="visually-hidden">Позиции корзины</caption>
@@ -43,30 +47,53 @@
     </tfoot>
   </table>
 
-  {# Оформление заказа — заглушка фазы 3: поля показаны, но недоступны. #}
-  <form class="checkout-stub" method="post" action="/cart/checkout" aria-label="Оформление заказа">
+  {% if is_logged_in %}
+  <form class="checkout" method="post" action="/cart/checkout" aria-label="Оформление заказа">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <fieldset disabled>
+    {# Токен формы: повторная отправка того же токена не создаёт второй заказ. #}
+    <input type="hidden" name="checkout_token" value="{{ checkout_token }}">
+
+    <fieldset>
       <legend>Оформление заказа</legend>
+
       <p>
         <label for="recipient_name">Получатель</label>
-        <input id="recipient_name" name="recipient_name" type="text" autocomplete="name">
+        <input id="recipient_name" name="recipient_name" type="text"
+               value="{{ form.get('recipient_name', '') }}"
+               autocomplete="name" required>
       </p>
+
       <p>
         <label for="address">Адрес доставки</label>
-        <input id="address" name="address" type="text" autocomplete="street-address">
+        <input id="address" name="address" type="text"
+               value="{{ form.get('address', '') }}"
+               autocomplete="street-address" required>
       </p>
+
+      <p>
+        <label for="points_to_spend">Списать баллов</label>
+        <input id="points_to_spend" name="points_to_spend" type="number"
+               min="0" max="{{ max_points }}" step="1"
+               value="{{ form.get('points_to_spend', 0) }}">
+        <span class="hint">
+          Доступно к списанию: {{ max_points }} из {{ points_balance }} баллов
+          (не более 30 % суммы заказа).
+        </span>
+      </p>
+
+      <p class="checkout-total">
+        Сумма товаров: <strong>{{ total|money }} ₽</strong>.
+        Баллы уменьшат сумму к оплате и спишутся с баланса.
+      </p>
+
       <p>
         <button type="submit" class="btn btn-primary">Оформить заказ</button>
       </p>
     </fieldset>
-    <p role="note">Оформление заказа появится на следующем этапе.</p>
   </form>
-
-  {% if not is_logged_in %}
-  <p>
-    Уже есть заказы? <a href="/login">Войдите по телефону</a>, чтобы сохранить корзину в аккаунте.
-  </p>
+  {% else %}
+  <p>Оформить заказ можно после входа по телефону.</p>
+  <p><a class="btn btn-primary" href="/login">Войти, чтобы оформить заказ</a></p>
   {% endif %}
 
   {% else %}

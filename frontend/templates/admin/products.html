@@ -1,0 +1,225 @@
+{% extends "base.html" %}
+
+{% block title %}Товары — панель управления — ShapeDrift{% endblock %}
+
+{% block content %}
+<nav aria-label="Хлебные крошки">
+  <p><a href="/admin">Панель управления</a> / Товары</p>
+</nav>
+
+<section class="panel" aria-labelledby="admin-products-title">
+  <h1 id="admin-products-title">Товары</h1>
+
+  {% if error %}
+  <p role="alert" class="form-error">{{ error }}</p>
+  {% endif %}
+
+  <h2>Новый товар</h2>
+  <form method="post" action="/admin/products" enctype="multipart/form-data"
+        aria-label="Создать товар">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <p>
+      <label for="new-name">Название</label>
+      <input id="new-name" name="name" type="text"
+             value="{{ form.get('name', '') }}" required>
+    </p>
+    <p>
+      <label for="new-sku">SKU</label>
+      <input id="new-sku" name="sku" type="text"
+             value="{{ form.get('sku', '') }}" required>
+    </p>
+    <p>
+      <label for="new-category">Категория</label>
+      <input id="new-category" name="category" type="text"
+             value="{{ form.get('category', '') }}" required>
+    </p>
+    <p>
+      <label for="new-price">Цена, ₽</label>
+      <input id="new-price" name="price" type="number" min="0.01" step="0.01"
+             value="{{ form.get('price', '') }}" required>
+    </p>
+    <p>
+      <label for="new-brand">Бренд</label>
+      <input id="new-brand" name="brand" type="text"
+             value="{{ form.get('brand', '') }}">
+    </p>
+    <p>
+      <label for="new-description">Описание</label>
+      <textarea id="new-description" name="description"
+                rows="3">{{ form.get('description', '') }}</textarea>
+    </p>
+    <p>
+      <label for="new-photo">Фотография (JPEG, PNG или WebP)</label>
+      <input id="new-photo" name="photo" type="file"
+             accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp">
+    </p>
+    <p>
+      <input id="new-published" name="is_published" type="checkbox"
+             value="on" {% if form.get('is_published') %}checked{% endif %}>
+      <label for="new-published">Опубликовать в каталоге</label>
+    </p>
+    <p>
+      <button type="submit" class="btn btn-primary">Создать товар</button>
+    </p>
+  </form>
+
+  <h2>Все товары</h2>
+  {% if products %}
+    {% for product in products %}
+    <article class="admin-product" aria-labelledby="product-{{ product.id }}-title">
+      <h3 id="product-{{ product.id }}-title">
+        №{{ product.id }} — {{ product.name }}
+        {% if not product.is_published %}<span class="badge">скрыт</span>{% endif %}
+      </h3>
+
+      {% if product.photo %}
+      <p>
+        <img class="admin-photo"
+             src="{{ url_for('static', path='uploads/' ~ product.photo) }}"
+             alt="Фото товара {{ product.name }}" width="96" height="96">
+      </p>
+      {% endif %}
+
+      <form method="post" action="/admin/products/{{ product.id }}/update"
+            enctype="multipart/form-data"
+            aria-label="Изменить товар №{{ product.id }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+        <p>
+          <label for="p{{ product.id }}-name">Название</label>
+          <input id="p{{ product.id }}-name" name="name" type="text"
+                 value="{{ product.name }}" required>
+        </p>
+        <p>
+          <label for="p{{ product.id }}-sku">SKU</label>
+          <input id="p{{ product.id }}-sku" name="sku" type="text"
+                 value="{{ product.sku }}" required>
+        </p>
+        <p>
+          <label for="p{{ product.id }}-category">Категория</label>
+          <input id="p{{ product.id }}-category" name="category" type="text"
+                 value="{{ product.category }}" required>
+        </p>
+        <p>
+          <label for="p{{ product.id }}-price">Цена, ₽</label>
+          <input id="p{{ product.id }}-price" name="price" type="number"
+                 min="0.01" step="0.01" value="{{ product.price }}" required>
+        </p>
+        <p>
+          <label for="p{{ product.id }}-brand">Бренд</label>
+          <input id="p{{ product.id }}-brand" name="brand" type="text"
+                 value="{{ product.brand or '' }}">
+        </p>
+        <p>
+          <label for="p{{ product.id }}-description">Описание</label>
+          <textarea id="p{{ product.id }}-description" name="description"
+                    rows="3">{{ product.description or '' }}</textarea>
+        </p>
+        <p>
+          <label for="p{{ product.id }}-photo">Новая фотография</label>
+          <input id="p{{ product.id }}-photo" name="photo" type="file"
+                 accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp">
+        </p>
+        <p>
+          <input id="p{{ product.id }}-published" name="is_published"
+                 type="checkbox" value="on"
+                 {% if product.is_published %}checked{% endif %}>
+          <label for="p{{ product.id }}-published">Опубликован в каталоге</label>
+        </p>
+        <p>
+          <button type="submit" class="btn btn-primary">Сохранить товар</button>
+        </p>
+      </form>
+
+      <form method="post" action="/admin/products/{{ product.id }}/delete"
+            aria-label="Удалить или скрыть товар №{{ product.id }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <p>
+          <button type="submit" class="btn">Удалить или скрыть</button>
+        </p>
+      </form>
+
+      <h4>Варианты</h4>
+      {% set variants = variants_by_product.get(product.id, []) %}
+      {% if variants %}
+        {% for variant in variants %}
+        <div class="admin-variant">
+          <form method="post" action="/admin/variants/{{ variant.id }}/update"
+                aria-label="Изменить вариант №{{ variant.id }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+            <p>
+              <label for="v{{ variant.id }}-material">Материал</label>
+              <input id="v{{ variant.id }}-material" name="material" type="text"
+                     value="{{ variant.material }}" required>
+            </p>
+            <p>
+              <label for="v{{ variant.id }}-color">Цвет</label>
+              <input id="v{{ variant.id }}-color" name="color" type="text"
+                     value="{{ variant.color }}" required>
+            </p>
+            <p>
+              <label for="v{{ variant.id }}-stock">Остаток</label>
+              <input id="v{{ variant.id }}-stock" name="stock" type="number"
+                     min="0" step="1" value="{{ variant.stock }}" required>
+            </p>
+            <p>
+              <label for="v{{ variant.id }}-price">Цена, ₽ (пусто — цена товара)</label>
+              <input id="v{{ variant.id }}-price" name="price" type="number"
+                     min="0.01" step="0.01"
+                     value="{% if variant.price is not none %}{{ variant.price }}{% endif %}">
+            </p>
+            <p>
+              <button type="submit" class="btn btn-primary">
+                Сохранить вариант
+              </button>
+            </p>
+          </form>
+
+          <form method="post" action="/admin/variants/{{ variant.id }}/delete"
+                aria-label="Удалить вариант №{{ variant.id }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <p><button type="submit" class="btn">Удалить вариант</button></p>
+          </form>
+        </div>
+        {% endfor %}
+      {% else %}
+      <p>Вариантов пока нет.</p>
+      {% endif %}
+
+      <form method="post" action="/admin/variants"
+            aria-label="Добавить вариант товару №{{ product.id }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="product_id" value="{{ product.id }}">
+
+        <p>
+          <label for="n{{ product.id }}-material">Материал</label>
+          <input id="n{{ product.id }}-material" name="material" type="text"
+                 required>
+        </p>
+        <p>
+          <label for="n{{ product.id }}-color">Цвет</label>
+          <input id="n{{ product.id }}-color" name="color" type="text" required>
+        </p>
+        <p>
+          <label for="n{{ product.id }}-stock">Остаток</label>
+          <input id="n{{ product.id }}-stock" name="stock" type="number"
+                 min="0" step="1" value="0" required>
+        </p>
+        <p>
+          <label for="n{{ product.id }}-price">Цена, ₽ (пусто — цена товара)</label>
+          <input id="n{{ product.id }}-price" name="price" type="number"
+                 min="0.01" step="0.01">
+        </p>
+        <p>
+          <button type="submit" class="btn">Добавить вариант</button>
+        </p>
+      </form>
+    </article>
+    {% endfor %}
+  {% else %}
+  <p>Товаров пока нет.</p>
+  {% endif %}
+</section>
+{% endblock %}

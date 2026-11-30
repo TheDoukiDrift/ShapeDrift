@@ -21,17 +21,28 @@ SQL живёт в доменных модулях, здесь — разбор �
 from __future__ import annotations
 
 import re
-from decimal import Decimal
+import uuid
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import urlparse
 
-from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from backend import admin_auth, catalog, config, guest_cart, i18n, security
+from backend import (
+    admin_auth,
+    admin_catalog,
+    catalog,
+    config,
+    guest_cart,
+    i18n,
+    photos,
+    security,
+    shop,
+)
 from backend.config import DATABASE_URL, HOST, PORT
 from backend.database import connection, health_check
 
@@ -72,6 +83,18 @@ STATUS_LABELS = {
     "rejected": "Отклонён",
     "cancelled": "Отменён",
 }
+
+# Допустимые переходы статуса для формы админки (совпадают с backend.shop).
+# Используются и для проверки поля new_status, и для отрисовки списка.
+STATUS_TRANSITIONS = {
+    "new": ("accepted", "rejected", "cancelled"),
+    "accepted": ("completed", "rejected", "cancelled"),
+}
+
+# Плоский набор допустимых новых статусов из формы администратора.
+ADMIN_STATUS_CHOICES = frozenset(
+    status for targets in STATUS_TRANSITIONS.values() for status in targets
+)
 
 _PHONE_RE = re.compile(r"^\+7[0-9]{10}$")
 
@@ -271,6 +294,83 @@ ORDER BY ci.variant_id
 """
 
 
+def _user_cart_rows(conn, user_id: int) -> list[dict]:
+    """Позиции корзины покупателя для страницы /cart."""
+    with conn.cursor() as cur:
+        cur.execute(_USER_CART_SQL, (int(user_id),))
+        return [dict(row) for row in cur.fetchall()]
+
+
+def _points_balance(conn, user_id: int) -> int:
+    """Текущий баланс баллов покупателя; 0, если записи нет."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT points_balance FROM users WHERE id = %s", (int(user_id),)
+        )
+        row = cur.fetchone()
+    return int(row["points_balance"]) if row else 0
+
+
+def _max_points(goods_total: Decimal, balance: int) -> int:
+    """Сколько баллов можно списать: не больше баланса и 30 % суммы.
+
+    Доля округляется вниз (int для положительного Decimal — усечение), как
+    в shop.checkout: подсказка формы не должна обещать больше, чем спишет
+    сервер.
+    """
+    limit = int(goods_total * shop.POINTS_SPEND_LIMIT)
+    return min(balance, limit)
+
+
+def _cart_context(
+    conn,
+    uid,
+    lines: list[dict],
+    total: Decimal,
+    *,
+    checkout_token: str | None = None,
+    form: dict | None = None,
+    error: str | None = None,
+) -> dict:
+    """Контекст страницы /cart: строки, баллы и токен формы оформления."""
+    balance = _points_balance(conn, int(uid)) if uid else 0
+    return {
+        "lines": lines,
+        "total": total,
+        "is_logged_in": bool(uid),
+        "points_balance": balance,
+        "max_points": _max_points(total, balance),
+        "checkout_token": checkout_token or str(uuid.uuid4()),
+        "form": form or {},
+        "error": error,
+    }
+
+
+def _cart_error_page(
+    request: Request,
+    conn,
+    uid: int,
+    lang: str,
+    checkout_token: str | None,
+    form: dict,
+    error: str,
+):
+    """Перерисовать /cart с сообщением, сохранив введённые поля и токен."""
+    rows = _user_cart_rows(conn, uid)
+    lines = _cart_lines(rows, lang)
+    total = sum((line["line_total"] for line in lines), Decimal("0"))
+    context = _cart_context(
+        conn,
+        uid,
+        lines,
+        total,
+        checkout_token=checkout_token,
+        form=form,
+        error=error,
+    )
+    return _render(request, "cart.html", context, status_code=200)
+
+
 def _cart_lines(rows: list[dict], lang: str) -> list[dict]:
     """Привести позиции любой корзины к строкам страницы /cart."""
     lines = []
@@ -363,7 +463,13 @@ def _add_user_item(conn, user_id: int, variant_id: int, qty: int) -> None:
 
 @app.get("/cart", name="cart_view")
 def cart_view(request: Request):
-    """Корзина гостя (по cookie) или покупателя (по сеансу)."""
+    """Корзина гостя (по cookie) или покупателя (по сеансу).
+
+    Вошедшему покупателю страница отдаёт рабочую форму оформления: токен
+    формы (идемпотентность повторной отправки), баланс баллов и предел
+    списания. Гость видит ссылку на вход — оформить заказ можно только из
+    аккаунта, как требует методичка.
+    """
     lang = _lang(request)
     payload = _session_payload(request)
     uid = payload.get("uid")
@@ -373,31 +479,90 @@ def cart_view(request: Request):
 
     with connection() as conn:
         if uid:
-            with conn.cursor() as cur:
-                cur.execute(_USER_CART_SQL, (int(uid),))
-                rows = [dict(row) for row in cur.fetchall()]
+            rows = _user_cart_rows(conn, int(uid))
         else:
             token = _guest_token(request)
             if token:
                 new_token, cart_id = guest_cart.ensure_guest_cart(conn, token)
                 rows = guest_cart.get_items(conn, cart_id)
 
-    lines = _cart_lines(rows, lang)
-    total = sum((line["line_total"] for line in lines), Decimal("0"))
+        lines = _cart_lines(rows, lang)
+        total = sum((line["line_total"] for line in lines), Decimal("0"))
+        context = _cart_context(conn, uid, lines, total)
 
-    response = _render(
-        request,
-        "cart.html",
-        {
-            "lines": lines,
-            "total": total,
-            "is_logged_in": bool(uid),
-            "guest_checked_out": not uid,
-        },
-    )
+    response = _render(request, "cart.html", context)
     if new_token and new_token != _guest_token(request):
         _set_cookie(response, guest_cart.GUEST_CART_COOKIE_NAME, new_token, GUEST_CART_MAX_AGE)
     return response
+
+
+@app.post("/cart/checkout", name="cart_checkout")
+def cart_checkout(
+    request: Request,
+    recipient_name: str = Form(""),
+    address: str = Form(""),
+    points_to_spend: str = Form("0"),
+    checkout_token: str = Form(""),
+    _: None = Depends(security.require_csrf),
+):
+    """Оформить заказ из корзины вошедшего покупателя.
+
+    Ошибка домена (пустая корзина, нехватка остатка, слишком большое
+    списание баллов) возвращает ту же страницу корзины с сообщением и
+    прежними значениями формы, но без начислений и без создания заказа.
+    Успех — 303 на страницу созданного заказа.
+    """
+    lang = _lang(request)
+    payload = _session_payload(request)
+    uid = payload.get("uid")
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+
+    uid = int(uid)
+    form_values = {
+        "recipient_name": recipient_name,
+        "address": address,
+        "points_to_spend": points_to_spend,
+    }
+
+    try:
+        points = int(points_to_spend.strip() or "0")
+    except ValueError:
+        points = None
+
+    with connection() as conn:
+        if points is None:
+            return _cart_error_page(
+                request,
+                conn,
+                uid,
+                lang,
+                checkout_token or None,
+                form_values,
+                "Баллы должны быть целым числом",
+            )
+
+        try:
+            order = shop.checkout(
+                conn,
+                uid,
+                recipient_name,
+                address,
+                points_to_spend=points,
+                checkout_token=checkout_token or None,
+            )
+        except ValueError as exc:
+            return _cart_error_page(
+                request,
+                conn,
+                uid,
+                lang,
+                checkout_token or None,
+                form_values,
+                str(exc),
+            )
+
+    return RedirectResponse(f"/orders/{order['id']}", status_code=303)
 
 
 # --- Вход покупателя --------------------------------------------------------
@@ -481,27 +646,6 @@ def login_submit(
 
 # --- Кабинет и заказы -------------------------------------------------------
 
-_ORDERS_SQL = """
-SELECT id, status, total, created_at
-FROM orders
-WHERE user_id = %s
-ORDER BY created_at DESC, id DESC
-"""
-
-_ORDER_SQL = """
-SELECT id, status, total, recipient_name, address, created_at
-FROM orders
-WHERE id = %s AND user_id = %s
-"""
-
-_ORDER_ITEMS_SQL = """
-SELECT product_name, variant_label, photo, price, qty
-FROM order_items
-WHERE order_id = %s
-ORDER BY id
-"""
-
-
 @app.get("/orders", name="orders_list")
 def orders_list(request: Request):
     """Заказы текущего покупателя; без сеанса — на страницу входа."""
@@ -511,9 +655,7 @@ def orders_list(request: Request):
         return RedirectResponse("/login", status_code=303)
 
     with connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(_ORDERS_SQL, (int(uid),))
-            orders = [dict(row) for row in cur.fetchall()]
+        orders = shop.get_user_orders(conn, int(uid))
 
     return _render(request, "orders.html", {"orders": orders})
 
@@ -527,19 +669,45 @@ def order_detail(request: Request, order_id: int):
         return RedirectResponse("/login", status_code=303)
 
     with connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(_ORDER_SQL, (order_id, int(uid)))
-            order = cur.fetchone()
-            if order is None:
-                raise HTTPException(status_code=404, detail="Заказ не найден")
-            cur.execute(_ORDER_ITEMS_SQL, (order_id,))
-            items = [dict(row) for row in cur.fetchall()]
+        order = shop.get_order(conn, order_id, int(uid))
+        if order is None:
+            raise HTTPException(status_code=404, detail="Заказ не найден")
+        items = shop.order_positions(conn, order_id)
 
     return _render(
         request,
         "order.html",
-        {"order": dict(order), "items": items},
+        {"order": order, "items": items},
     )
+
+
+@app.post("/orders/{order_id}/cancel", name="order_cancel")
+def order_cancel(
+    request: Request,
+    order_id: int,
+    _: None = Depends(security.require_csrf),
+):
+    """Отменить свой заказ в статусе «Новый».
+
+    Чужой или несуществующий заказ — 404, заказ в неподходящем статусе —
+    400. Оба случая обрабатываются без исключения из домена: shop отдаёт
+    False, а не бросает.
+    """
+    payload = _session_payload(request)
+    uid = payload.get("uid")
+    if not uid:
+        return RedirectResponse("/login", status_code=303)
+
+    with connection() as conn:
+        if shop.get_order(conn, order_id, int(uid)) is None:
+            raise HTTPException(status_code=404, detail="Заказ не найден")
+        if not shop.cancel_order(conn, order_id, user_id=int(uid)):
+            raise HTTPException(
+                status_code=400,
+                detail="Заказ нельзя отменить в текущем статусе",
+            )
+
+    return RedirectResponse("/orders", status_code=303)
 
 
 # --- Админка: двухэтапный вход ---------------------------------------------
@@ -692,6 +860,452 @@ def admin_index(request: Request):
         return response
 
     return _render(request, "admin/index.html")
+
+
+# --- Админка: товары и заказы ----------------------------------------------
+
+# Сообщения для редиректов панели: код в query, текст — здесь, чтобы
+# шаблон не собирал фразы сам.
+ADMIN_PRODUCT_ERRORS = {
+    "variant_delete": "Вариант нельзя удалить: он уже встречается в заказах.",
+    "product_delete": "Товар нельзя удалить: на него ссылаются заказы.",
+}
+
+ADMIN_ORDER_ERRORS = {
+    "transition": "Этот переход статуса недопустим.",
+    "cancel": "Заказ нельзя отменить в текущем статусе.",
+}
+
+# Все варианты всех товаров для форм редактирования панели. Отдельной
+# функции в admin_catalog нет: панель только читает их одним запросом.
+_ADMIN_VARIANTS_SQL = """
+SELECT id, product_id, material, color, stock, price
+FROM product_variants
+ORDER BY product_id, id
+"""
+
+_ADMIN_ORDERS_SQL = """
+SELECT
+    o.id, o.user_id, u.phone, o.recipient_name, o.address, o.status,
+    o.total, o.points_spent, o.points_earned, o.created_at
+FROM orders AS o
+JOIN users AS u ON u.id = o.user_id
+ORDER BY o.created_at DESC, o.id DESC
+"""
+
+
+def _admin_guard(request: Request, conn) -> Response | None:
+    """Пропустить только действующий сеанс панели.
+
+    Возвращает готовый редирект на форму входа (и стирает протухшую cookie)
+    либо None, если сеанс в порядке. Обработчики вызывают это внутри уже
+    открытого соединения.
+    """
+    sid = _admin_session_token(request)
+    if not sid:
+        return RedirectResponse("/admin/login", status_code=303)
+    if not admin_auth.get_session(conn, sid):
+        response = RedirectResponse("/admin/login", status_code=303)
+        _delete_cookie(response, ADMIN_SESSION_COOKIE)
+        return response
+    return None
+
+
+def _parse_price(raw: str | None) -> Decimal:
+    """Обязательная цена товара: положительное число."""
+    text = (raw or "").strip().replace(",", ".")
+    if not text:
+        raise ValueError("Укажите цену товара")
+    try:
+        value = Decimal(text)
+    except InvalidOperation:
+        raise ValueError("Цена должна быть числом") from None
+    if value <= 0:
+        raise ValueError("Цена должна быть больше нуля")
+    return value
+
+
+def _parse_optional_price(raw: str | None) -> Decimal | None:
+    """Цена варианта: пусто — базовая цена товара, иначе положительное число."""
+    text = (raw or "").strip().replace(",", ".")
+    if not text:
+        return None
+    try:
+        value = Decimal(text)
+    except InvalidOperation:
+        raise ValueError("Цена варианта должна быть числом") from None
+    if value <= 0:
+        raise ValueError("Цена варианта должна быть больше нуля")
+    return value
+
+
+def _product_data(
+    *,
+    name: str,
+    sku: str,
+    category: str,
+    price: str,
+    description: str,
+    brand: str,
+    is_published: str | None,
+    photo: str | None = None,
+) -> dict:
+    """Собрать и проверить поля товара из формы панели."""
+    name = (name or "").strip()
+    sku = (sku or "").strip()
+    category = (category or "").strip()
+    if not name:
+        raise ValueError("Укажите название товара")
+    if not sku:
+        raise ValueError("Укажите SKU")
+    if not category:
+        raise ValueError("Укажите категорию")
+
+    data = {
+        "name": name,
+        "sku": sku,
+        "category": category,
+        "price": _parse_price(price),
+        "description": (description or "").strip() or None,
+        "brand": (brand or "").strip() or None,
+        "is_published": bool(is_published),
+    }
+    if photo:
+        data["photo"] = photo
+    return data
+
+
+def _variant_data(
+    *, material: str, color: str, stock: str, price: str | None
+) -> dict:
+    """Собрать и проверить поля варианта «материал × цвет»."""
+    material = (material or "").strip()
+    color = (color or "").strip()
+    if not material:
+        raise ValueError("Укажите материал")
+    if not color:
+        raise ValueError("Укажите цвет")
+
+    try:
+        stock_value = int((stock or "0").strip() or "0")
+    except ValueError:
+        raise ValueError("Остаток должен быть целым числом") from None
+    if stock_value < 0:
+        raise ValueError("Остаток не может быть отрицательным")
+
+    return {
+        "material": material,
+        "color": color,
+        "stock": stock_value,
+        "price": _parse_optional_price(price),
+    }
+
+
+def _admin_products_context(
+    conn, *, error: str | None = None, form: dict | None = None
+) -> dict:
+    """Товары (включая скрытые), их варианты и сообщение об ошибке."""
+    products = admin_catalog.list_admin_products(conn)
+    with conn.cursor() as cur:
+        cur.execute(_ADMIN_VARIANTS_SQL)
+        variants = [dict(row) for row in cur.fetchall()]
+
+    by_product: dict[int, list[dict]] = {}
+    for variant in variants:
+        by_product.setdefault(int(variant["product_id"]), []).append(variant)
+
+    return {
+        "products": products,
+        "variants_by_product": by_product,
+        "error": error,
+        "form": form or {},
+    }
+
+
+def _admin_orders_context(conn, *, error: str | None = None) -> dict:
+    """Все заказы магазина с телефоном покупателя и переходами статусов."""
+    with conn.cursor() as cur:
+        cur.execute(_ADMIN_ORDERS_SQL)
+        orders = [dict(row) for row in cur.fetchall()]
+    return {
+        "orders": orders,
+        "error": error,
+        "status_transitions": STATUS_TRANSITIONS,
+    }
+
+
+@app.get("/admin/products", name="admin_products")
+def admin_products(request: Request, error: str | None = None):
+    """Список товаров (включая скрытые) и формы создания/редактирования."""
+    with connection() as conn:
+        guard = _admin_guard(request, conn)
+        if guard is not None:
+            return guard
+        context = _admin_products_context(
+            conn, error=ADMIN_PRODUCT_ERRORS.get(error or "")
+        )
+
+    return _render(request, "admin/products.html", context)
+
+
+@app.post("/admin/products", name="admin_product_create")
+def admin_product_create(
+    request: Request,
+    name: str = Form(""),
+    sku: str = Form(""),
+    category: str = Form(""),
+    price: str = Form(""),
+    description: str = Form(""),
+    brand: str = Form(""),
+    is_published: str | None = Form(None),
+    photo: UploadFile | None = File(None),
+    _: None = Depends(security.require_csrf),
+):
+    """Создать товар; загруженное фото приводится к WebP через photos."""
+    form = {
+        "name": name,
+        "sku": sku,
+        "category": category,
+        "price": price,
+        "description": description,
+        "brand": brand,
+        "is_published": bool(is_published),
+    }
+
+    with connection() as conn:
+        guard = _admin_guard(request, conn)
+        if guard is not None:
+            return guard
+        try:
+            photo_name = None
+            if photo is not None and photo.filename:
+                photo_name = photos.process_photo(
+                    photo.file.read(), photo.filename
+                )
+            data = _product_data(
+                name=name,
+                sku=sku,
+                category=category,
+                price=price,
+                description=description,
+                brand=brand,
+                is_published=is_published,
+                photo=photo_name,
+            )
+            admin_catalog.create_product(conn, data)
+        except ValueError as exc:
+            # UniqueViolation оставляет транзакцию aborted: откат до чтения
+            # списка товаров для повторной отрисовки страницы.
+            conn.rollback()
+            context = _admin_products_context(conn, error=str(exc), form=form)
+            return _render(request, "admin/products.html", context, status_code=200)
+
+    return RedirectResponse("/admin/products", status_code=303)
+
+
+@app.post("/admin/products/{product_id}/update", name="admin_product_update")
+def admin_product_update(
+    request: Request,
+    product_id: int,
+    name: str = Form(""),
+    sku: str = Form(""),
+    category: str = Form(""),
+    price: str = Form(""),
+    description: str = Form(""),
+    brand: str = Form(""),
+    is_published: str | None = Form(None),
+    photo: UploadFile | None = File(None),
+    _: None = Depends(security.require_csrf),
+):
+    """Обновить товар; новое фото заменяет прежнее имя файла."""
+    form = {
+        "name": name,
+        "sku": sku,
+        "category": category,
+        "price": price,
+        "description": description,
+        "brand": brand,
+        "is_published": bool(is_published),
+    }
+
+    with connection() as conn:
+        guard = _admin_guard(request, conn)
+        if guard is not None:
+            return guard
+        try:
+            photo_name = None
+            if photo is not None and photo.filename:
+                photo_name = photos.process_photo(
+                    photo.file.read(), photo.filename
+                )
+            data = _product_data(
+                name=name,
+                sku=sku,
+                category=category,
+                price=price,
+                description=description,
+                brand=brand,
+                is_published=is_published,
+                photo=photo_name,
+            )
+            admin_catalog.update_product(conn, product_id, data)
+        except ValueError as exc:
+            conn.rollback()
+            context = _admin_products_context(conn, error=str(exc), form=form)
+            return _render(request, "admin/products.html", context, status_code=200)
+
+    return RedirectResponse("/admin/products", status_code=303)
+
+
+@app.post("/admin/products/{product_id}/delete", name="admin_product_delete")
+def admin_product_delete(
+    request: Request,
+    product_id: int,
+    _: None = Depends(security.require_csrf),
+):
+    """Скрыть товар с историей заказов или удалить товар без ссылок."""
+    with connection() as conn:
+        guard = _admin_guard(request, conn)
+        if guard is not None:
+            return guard
+        deleted = admin_catalog.delete_product(conn, product_id)
+
+    if not deleted:
+        return RedirectResponse(
+            "/admin/products?error=product_delete", status_code=303
+        )
+    return RedirectResponse("/admin/products", status_code=303)
+
+
+@app.post("/admin/variants", name="admin_variant_create")
+def admin_variant_create(
+    request: Request,
+    product_id: int = Form(...),
+    material: str = Form(""),
+    color: str = Form(""),
+    stock: str = Form("0"),
+    price: str = Form(""),
+    _: None = Depends(security.require_csrf),
+):
+    """Добавить вариант выбранному товару."""
+    with connection() as conn:
+        guard = _admin_guard(request, conn)
+        if guard is not None:
+            return guard
+        try:
+            data = _variant_data(
+                material=material, color=color, stock=stock, price=price
+            )
+            admin_catalog.add_variant(conn, product_id, **data)
+        except ValueError as exc:
+            conn.rollback()
+            context = _admin_products_context(conn, error=str(exc))
+            return _render(request, "admin/products.html", context, status_code=200)
+
+    return RedirectResponse("/admin/products", status_code=303)
+
+
+@app.post("/admin/variants/{variant_id}/update", name="admin_variant_update")
+def admin_variant_update(
+    request: Request,
+    variant_id: int,
+    material: str = Form(""),
+    color: str = Form(""),
+    stock: str = Form("0"),
+    price: str = Form(""),
+    _: None = Depends(security.require_csrf),
+):
+    """Обновить материал, цвет, остаток и цену варианта."""
+    with connection() as conn:
+        guard = _admin_guard(request, conn)
+        if guard is not None:
+            return guard
+        try:
+            data = _variant_data(
+                material=material, color=color, stock=stock, price=price
+            )
+            admin_catalog.update_variant(conn, variant_id, data)
+        except ValueError as exc:
+            conn.rollback()
+            context = _admin_products_context(conn, error=str(exc))
+            return _render(request, "admin/products.html", context, status_code=200)
+
+    return RedirectResponse("/admin/products", status_code=303)
+
+
+@app.post("/admin/variants/{variant_id}/delete", name="admin_variant_delete")
+def admin_variant_delete(
+    request: Request,
+    variant_id: int,
+    _: None = Depends(security.require_csrf),
+):
+    """Удалить вариант, если он ещё не встречается в заказах."""
+    with connection() as conn:
+        guard = _admin_guard(request, conn)
+        if guard is not None:
+            return guard
+        deleted = admin_catalog.delete_variant(conn, variant_id)
+
+    if not deleted:
+        return RedirectResponse(
+            "/admin/products?error=variant_delete", status_code=303
+        )
+    return RedirectResponse("/admin/products", status_code=303)
+
+
+@app.get("/admin/orders", name="admin_orders")
+def admin_orders(request: Request, error: str | None = None):
+    """Все заказы магазина со сменой статуса и отменой."""
+    with connection() as conn:
+        guard = _admin_guard(request, conn)
+        if guard is not None:
+            return guard
+        context = _admin_orders_context(
+            conn, error=ADMIN_ORDER_ERRORS.get(error or "")
+        )
+
+    return _render(request, "admin/orders.html", context)
+
+
+@app.post("/admin/orders/{order_id}/status", name="admin_order_status")
+def admin_order_status(
+    request: Request,
+    order_id: int,
+    new_status: str = Form(""),
+    _: None = Depends(security.require_csrf),
+):
+    """Сменить статус заказа по допустимому переходу."""
+    with connection() as conn:
+        guard = _admin_guard(request, conn)
+        if guard is not None:
+            return guard
+        if new_status not in ADMIN_STATUS_CHOICES:
+            raise HTTPException(status_code=400, detail="Недопустимый статус")
+        changed = shop.admin_set_status(conn, order_id, new_status)
+
+    if not changed:
+        return RedirectResponse(
+            "/admin/orders?error=transition", status_code=303
+        )
+    return RedirectResponse("/admin/orders", status_code=303)
+
+
+@app.post("/admin/orders/{order_id}/cancel", name="admin_order_cancel")
+def admin_order_cancel(
+    request: Request,
+    order_id: int,
+    _: None = Depends(security.require_csrf),
+):
+    """Отменить заказ от имени администратора с возвратом остатков и баллов."""
+    with connection() as conn:
+        guard = _admin_guard(request, conn)
+        if guard is not None:
+            return guard
+        cancelled = shop.cancel_order(conn, order_id, by_admin=True)
+
+    if not cancelled:
+        return RedirectResponse("/admin/orders?error=cancel", status_code=303)
+    return RedirectResponse("/admin/orders", status_code=303)
 
 
 # --- Язык -------------------------------------------------------------------

@@ -17,6 +17,10 @@
     Получатель: {{ order.recipient_name }}<br>
     Адрес: {{ order.address }}
   </p>
+  <p>
+    Баллами списано: {{ order.points_spent }}<br>
+    Баллов начислено: {{ order.points_earned }}
+  </p>
 
   {% if items %}
   <table class="table">
@@ -50,6 +54,16 @@
   </table>
   {% else %}
   <p>В заказе нет позиций.</p>
+  {% endif %}
+
+  {% if order.status == 'new' %}
+  <form method="post" action="/orders/{{ order.id }}/cancel"
+        aria-label="Отменить заказ №{{ order.id }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <p>
+      <button type="submit" class="btn">Отменить заказ</button>
+    </p>
+  </form>
   {% endif %}
 </section>
 {% endblock %}
