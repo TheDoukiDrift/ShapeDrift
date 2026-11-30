@@ -1,0 +1,44 @@
+# Vendored JS libraries — pinned versions and SHA-256 digests
+# Requirement: HTMX 2.0.11 and Alpine.js 3.17.5 served locally from
+# frontend/static/vendor/ (no CDN at runtime).
+#
+# Verify with:  sha256sum -c SHA256SUMS.txt   (run from this directory)
+#
+# Verification method (per file):
+#   - Digest computed locally with sha256sum on the downloaded artifact.
+#   - Cross-checked by re-downloading the same upstream artifact from a SECOND
+#     independent CDN (unpkg vs jsDelivr) and confirming byte-identical content.
+#   - Compared with the digest published by the jsDelivr package API
+#     (https://data.jsdelivr.com/v1/package/npm/<pkg>/<version>/flat).
+#     jsDelivr publishes SHA-256 as base64; SRI form is "sha256-<base64>".
+#
+# ---------------------------------------------------------------------------
+# htmx 2.0.11
+#   file:        htmx.min.js
+#   version:     2.0.11   (embedded: version:"2.0.11")
+#   source:      https://unpkg.com/htmx.org@2.0.11/dist/htmx.min.js
+#   alt source:  https://cdn.jsdelivr.net/npm/htmx.org@2.0.11/dist/htmx.min.js
+#   bytes:       52182
+#   sha256 hex:  d6fdc75f204e6bdefa99b69bf1e6d4ac69b8a364f77929f45c13476b4000f717
+#   SRI (sha256-base64): sha256-1v3HXyBOa976mbab8ebUrGm4o2T3eSn0XBNHa0AA9xc=
+#   cross-check: unpkg download == jsDelivr download (byte identical);
+#                matches jsDelivr published digest 1v3HXyBOa976mbab8ebUrGm4o2T3eSn0XBNHa0AA9xc=
+#
+# alpine.js 3.17.5
+#   file:        alpine.min.js
+#   version:     3.17.5   (embedded: version:"3.17.5")
+#   source:      https://cdn.jsdelivr.net/npm/alpinejs@3.17.5/dist/cdn.min.js
+#   alt source:  https://unpkg.com/alpinejs@3.17.5/dist/cdn.min.js
+#   bytes:       55935
+#   sha256 hex:  b4036e9e9ac22fa6f6ae1ba292e015e1f3e9c85d0d79e73e4c8eb9bb139b522e
+#   SRI (sha256-base64): sha256-tANunprCL6b2rhuikuAV4fPpyF0Neec+TI65uxObUi4=
+#   cross-check: jsDelivr download == unpkg download (byte identical);
+#                matches jsDelivr published digest tANunprCL6b2rhuikuAV4fPpyF0Neec+TI65uxObUi4=
+#
+# Note: no vendor-published SRI attribute ships with these npm dist files;
+# the digests above were fixed at download time and independently corroborated
+# across two CDNs, so any future re-download can be verified against them.
+# ---------------------------------------------------------------------------
+
+d6fdc75f204e6bdefa99b69bf1e6d4ac69b8a364f77929f45c13476b4000f717  htmx.min.js
+b4036e9e9ac22fa6f6ae1ba292e015e1f3e9c85d0d79e73e4c8eb9bb139b522e  alpine.min.js
