@@ -3,6 +3,9 @@
 
 Скрипт читает DATABASE_URL из .env в корне проекта, подключается через
 psycopg и выполняет database/schema.sql и database/admin_schema.sql.
+Если в окружении включён PAYMENTS_ENABLED=true, дополнительно применяется
+database/payments_schema.sql — таблица платежей ЮKassa из дополнительной
+главы 4.
 
 Запуск из корня проекта:
     python scripts/init_db.py              # применить SQL-файлы к базе из .env
@@ -37,6 +40,14 @@ BASE_DIR = Path(__file__).resolve().parents[1]
 ENV_FILE = BASE_DIR / ".env"
 DATABASE_DIR = BASE_DIR / "database"
 
+# config.py читает .env и знает флаг PAYMENTS_ENABLED. При запуске
+# `python scripts/init_db.py` корень проекта не попадает в sys.path,
+# поэтому добавляем его до импорта пакета backend.
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+
+from backend import config  # noqa: E402 — импорт после правки sys.path
+
 # Таблицы магазина (schema.sql) и служебные таблицы админки (admin_schema.sql).
 SHOP_TABLES = (
     "users",
@@ -56,10 +67,15 @@ ADMIN_TABLES = (
     "admin_sessions",
 )
 
+# Таблица платежей применяется только при PAYMENTS_ENABLED=true.
+PAYMENTS_TABLES = ("payments",)
+
 SQL_FILES = (
     ("schema.sql", SHOP_TABLES),
     ("admin_schema.sql", ADMIN_TABLES),
 )
+
+PAYMENTS_SQL_FILE = ("payments_schema.sql", PAYMENTS_TABLES)
 
 EXPECTED_TABLES = SHOP_TABLES + ADMIN_TABLES
 
@@ -196,13 +212,16 @@ def apply_sql_file(
         print(f"  уже существовали: {', '.join(existed)}")
 
 
-def verify(conn: psycopg.Connection) -> None:
-    """Проверяет, что после выполнения обоих файлов на месте все 12 таблиц."""
+def verify(
+    conn: psycopg.Connection,
+    expected_tables: tuple[str, ...] = EXPECTED_TABLES,
+) -> None:
+    """Проверяет, что после выполнения SQL на месте все ожидаемые таблицы."""
     present = table_names(conn)
-    missing = [name for name in EXPECTED_TABLES if name not in present]
+    missing = [name for name in expected_tables if name not in present]
     if missing:
         fail(f"после выполнения SQL не созданы таблицы: {', '.join(missing)}")
-    print(f"Проверка: все {len(EXPECTED_TABLES)} таблиц на месте")
+    print(f"Проверка: все {len(expected_tables)} таблиц на месте")
 
 
 def report_connection_error(exc: psycopg.Error, dsn: str, name: str) -> None:
@@ -261,9 +280,23 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with conn:
             print(f"Подключение к базе {name}: установлено")
-            for filename, expected_tables in SQL_FILES:
-                apply_sql_file(conn, filename, expected_tables)
-            verify(conn)
+            sql_files = list(SQL_FILES)
+            expected_tables = EXPECTED_TABLES
+            if config.PAYMENTS_ENABLED:
+                print(
+                    "Оплата включена (PAYMENTS_ENABLED=true): "
+                    "применяю payments_schema.sql"
+                )
+                sql_files.append(PAYMENTS_SQL_FILE)
+                expected_tables = EXPECTED_TABLES + PAYMENTS_TABLES
+            else:
+                print(
+                    "Оплата выключена (PAYMENTS_ENABLED=false): "
+                    "таблица payments не создаётся"
+                )
+            for filename, tables in sql_files:
+                apply_sql_file(conn, filename, tables)
+            verify(conn, expected_tables)
     except psycopg.OperationalError as exc:
         # Соединение оборвалось уже после успешного подключения.
         fail(

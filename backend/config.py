@@ -3,7 +3,7 @@
 Модуль — единственное место, где приложение читает переменные окружения.
 Значения по умолчанию заданы только для адреса и порта uvicorn (удобная
 локальная разработка) и для неопасных флагов (PAYMENTS_ENABLED,
-SESSION_MAX_AGE); секреты (SECRET_KEY), данные администратора (ADMIN_*) и
+SESSION_MAX_AGE); секреты (SECRET_KEY, YOOKASSA_SECRET_KEY), данные администратора (ADMIN_*) и
 адрес базы (DATABASE_URL) берутся исключительно из окружения и не имеют
 «зашитых» значений.
 
@@ -46,6 +46,11 @@ DATABASE_URL: str = os.getenv("DATABASE_URL", "").strip()
 SECRET_KEY: str = os.getenv("SECRET_KEY", "").strip()
 COOKIE_SECURE: bool = _as_bool(os.getenv("COOKIE_SECURE"), default=False)
 PAYMENTS_ENABLED: bool = _as_bool(os.getenv("PAYMENTS_ENABLED"), default=False)
+# --- Оплата ЮKassa (дополнительная глава 4) ---
+# Идентификатор магазина и секретный ключ API. Пусто — оплата работает в
+# учебном demo-режиме без сети; секреты имеют только тестовый магазин.
+YOOKASSA_SHOP_ID: str = os.getenv("YOOKASSA_SHOP_ID", "").strip()
+YOOKASSA_SECRET_KEY: str = os.getenv("YOOKASSA_SECRET_KEY", "").strip()
 HOST: str = os.getenv("HOST", "127.0.0.1").strip() or "127.0.0.1"
 PORT: int = _as_int(os.getenv("PORT"), default=8000)
 
