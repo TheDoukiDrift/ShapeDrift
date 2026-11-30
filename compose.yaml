@@ -23,9 +23,16 @@ services:
       # Вне учебной машины SECRET_KEY задаётся в окружении: SECRET_KEY=... podman-compose up
       SECRET_KEY: ${SECRET_KEY:-dev-secret}
       # Панель администратора читает ADMIN_* только из окружения: .env в образ
-      # не копируется. Для проверки двухэтапного входа добавьте сюда
-      # (или в env_file) значения из .env.example:
-      #   ADMIN_LOGIN, ADMIN_PASSWORD, ADMIN_PHONE, ADMIN_SMS_DEMO_CODE
+      # не копируется. Учебные значения по умолчанию — из методички; на
+      # реальной машине передайте свои через окружение или env_file.
+      ADMIN_LOGIN: ${ADMIN_LOGIN:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Admin12345!}
+      ADMIN_PHONE: ${ADMIN_PHONE:-+79001234567}
+      ADMIN_SMS_DEMO_CODE: ${ADMIN_SMS_DEMO_CODE:-654321}
+    volumes:
+      # Фотографии товаров, загруженные через админку, переживают пересоздание
+      # контейнера: без тома они остались бы только внутри контейнера.
+      - uploads:/app/frontend/static/uploads
     depends_on:
       - db
 
@@ -66,3 +73,5 @@ services:
 
 volumes:
   pgdata:
+  # Загруженные фотографии товаров (frontend/static/uploads).
+  uploads:

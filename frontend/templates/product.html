@@ -22,7 +22,7 @@
   <div class="panel cut layers aspect-[4/5] bg-paper/40 md:aspect-[4/5]">
     {% if product.photo %}
     <img class="h-full w-full object-contain p-4"
-         src="{{ url_for('static', path='uploads/' ~ product.photo) }}"
+         src="{{ asset_url('uploads/' ~ product.photo) }}"
          alt="{{ product.name }} — {{ product.category }}, 3D-печать">
     {% else %}
     {% with label='Силуэт изделия «' ~ product.name ~ '»' %}

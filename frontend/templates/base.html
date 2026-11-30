@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <title>{% block title %}ShapeDrift{% endblock %}</title>
 
-  <link rel="stylesheet" href="{{ url_for('static', path='css/app.css') }}">
+  <link rel="stylesheet" href="{{ asset_url('css/app.css') }}">
 
   {# Тема применяется до первой отрисовки, чтобы не было вспышки светлым. #}
   <script>
@@ -27,8 +27,8 @@
 
   {# HTMX 2.0.11 — boost навигации; Alpine.js 3.17.5 — мгновенный пересчёт цены варианта.
      Файлы лежат в frontend/static/vendor/ (самохостинг, без CDN). #}
-  <script defer src="/static/vendor/htmx.min.js"></script>
-  <script defer src="/static/vendor/alpine.min.js"></script>
+  <script defer src="{{ asset_url('vendor/htmx.min.js') }}"></script>
+  <script defer src="{{ asset_url('vendor/alpine.min.js') }}"></script>
   {% block head %}{% endblock %}
 </head>
 <body class="flex min-h-dvh flex-col">

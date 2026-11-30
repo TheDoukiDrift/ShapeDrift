@@ -86,7 +86,7 @@
           <div class="layers relative aspect-[4/5] bg-paper/40">
             {% if product.photo %}
             <img class="h-full w-full object-contain p-4"
-                 src="{{ url_for('static', path='uploads/' ~ product.photo) }}"
+                 src="{{ asset_url('uploads/' ~ product.photo) }}"
                  alt="{{ product.name }} — {{ product.category }}, 3D-печать"
                  loading="lazy" width="600" height="750">
             {% else %}

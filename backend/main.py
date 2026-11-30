@@ -35,6 +35,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from backend import (
     admin_auth,
     admin_catalog,
+    assets,
     catalog,
     config,
     guest_cart,
@@ -55,6 +56,14 @@ templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
 # /static/css/app.css появится после сборки Tailwind (frontend/static/css).
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+@app.middleware("http")
+async def _cache_headers(request: Request, call_next):
+    """Долгий immutable-кэш для /static/...?v= и no-store для HTML."""
+    response = await call_next(request)
+    assets.add_cache_headers(request, response)
+    return response
 
 # --- Константы учебной интеграции ------------------------------------------
 
@@ -107,6 +116,8 @@ def _money(value: Decimal | int | float | None) -> str:
 
 
 templates.env.filters["money"] = _money
+# asset_url() доступна во всех шаблонах: {{ asset_url('css/app.css') }}.
+templates.env.globals["asset_url"] = assets.asset_url
 
 
 # --- Общие помощники --------------------------------------------------------
