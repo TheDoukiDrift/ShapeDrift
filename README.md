@@ -26,6 +26,7 @@ tests/       — тесты
 tools/       — локальные инструменты (бинарник Tailwind CLI, в git не попадает)
 images/      — исходные изображения и материалы для наполнения каталога
 docs/        — документация проекта
+deploy/      — пример конфигурации для VPS: nginx, systemd, runbook
 refs/        — исходные методички и материалы задания
 ```
 
@@ -152,3 +153,26 @@ ADMIN_PASSWORD="$(openssl rand -hex 16)" podman-compose up -d
 ```
 podman-compose config
 ```
+
+## Деплой на VPS
+
+Пример развёртывания по главе 7 методички (Ubuntu 26.04 LTS, Nginx, systemd,
+Certbot) лежит в [`deploy/README.md`](deploy/README.md). Там же — файлы
+`deploy/nginx.conf` и `deploy/shapedrift.service`.
+
+Коротко, что описано в runbook:
+
+1. создать пользователя и каталог `/srv/shapedrift`, скопировать проект через
+   `git clone`;
+2. поставить Python-окружение (`nix-shell` из `shell.nix` или venv + pip) и
+   PostgreSQL 18;
+3. заполнить `.env` по образцу `.env.example` и применить схему
+   (`python scripts/init_db.py --create-db`);
+4. установить systemd-юнит и сайт Nginx, выпустить сертификат
+   `certbot --nginx`;
+5. проверить `/health`, смотреть логи через `journalctl -u shapedrift -f`,
+   обновлять проект через `git pull`, `pip install -r requirements.txt`,
+   `python scripts/build_assets.py` и `systemctl restart shapedrift`.
+
+Конфигурация — образец: домен `example.com`, пользователь `shapedrift` и путь
+`/srv/shapedrift` заменяются на свои. Реальный деплой не выполнялся.

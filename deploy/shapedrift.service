@@ -1,0 +1,37 @@
+# ShapeDrift — пример systemd-юнита для VPS (Ubuntu 26.04 LTS).
+#
+# Файл кладётся в /etc/systemd/system/shapedrift.service, затем:
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now shapedrift
+#
+# Пользователь shapedrift и каталог /srv/shapedrift создаются по шагам из
+# deploy/README.md; замените их, если используете другие.
+
+[Unit]
+Description=ShapeDrift — FastAPI-приложение (uvicorn)
+# postgresql.service — пакетный PostgreSQL 18 из Ubuntu. Если база на другом
+# хосте или поднимается иначе, строку можно убрать.
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+# Пользователь-владелец /srv/shapedrift. Вариант из методички — www-data.
+User=shapedrift
+Group=shapedrift
+WorkingDirectory=/srv/shapedrift
+
+# SECRET_KEY, DATABASE_URL, ADMIN_LOGIN/ADMIN_PASSWORD/ADMIN_PHONE/
+# ADMIN_SMS_DEMO_CODE и YOOKASSA_SHOP_ID/YOOKASSA_SECRET_KEY берутся из .env.
+# Формат systemd строгий: KEY=value без export, кавычек и пробелов вокруг «=».
+# Приложение дополнительно читает тот же .env через python-dotenv, так что
+# EnvironmentFile нужен, чтобы переменные были видны и самому systemd.
+EnvironmentFile=/srv/shapedrift/.env
+
+ExecStart=/srv/shapedrift/.venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+Restart=always
+
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
