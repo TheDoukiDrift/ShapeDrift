@@ -20,6 +20,7 @@ SQL живёт в доменных модулях, здесь — разбор �
 
 from __future__ import annotations
 
+import hmac
 import re
 import uuid
 from decimal import Decimal, InvalidOperation
@@ -40,6 +41,7 @@ from backend import (
     config,
     guest_cart,
     i18n,
+    payments,
     photos,
     security,
     shop,
@@ -99,6 +101,19 @@ STATUS_TRANSITIONS = {
     "new": ("accepted", "rejected", "cancelled"),
     "accepted": ("completed", "rejected", "cancelled"),
 }
+
+# Подписи статусов платежа (payments.status) для страницы заказа.
+# demo — учебный режим без сети; остальные — статусы ЮKassa.
+PAYMENT_STATUS_LABELS = {
+    "demo": "Демонстрационный (учебный режим)",
+    "pending": "Ожидает оплаты",
+    "waiting_for_capture": "Ожидает подтверждения",
+    "succeeded": "Оплачено",
+    "canceled": "Отменена",
+}
+
+# Заголовок, которым ЮKassa (или стенд) подтверждает подлинность вебхука.
+WEBHOOK_SECRET_HEADER = "X-Webhook-Secret"
 
 # Плоский набор допустимых новых статусов из формы администратора.
 ADMIN_STATUS_CHOICES = frozenset(
@@ -403,6 +418,16 @@ def _cart_lines(rows: list[dict], lang: str) -> list[dict]:
     return lines
 
 
+# Строка платежа заказа. ON CONFLICT (order_id) DO NOTHING делает повторную
+# отправку формы безопасной: заказ и платёж уже есть, дубля не появляется.
+# payment_id — идентификатор ЮKassa; в demo-режиме тоже заполнен (demo-<токен>).
+_PAYMENT_INSERT_SQL = """
+INSERT INTO payments (order_id, payment_id, status, amount, idempotency_key)
+VALUES (%s, %s, %s, %s, %s)
+ON CONFLICT (order_id) DO NOTHING
+"""
+
+
 @app.post("/cart/add", name="cart_add")
 def cart_add(
     request: Request,
@@ -522,6 +547,12 @@ def cart_checkout(
     списание баллов) возвращает ту же страницу корзины с сообщением и
     прежними значениями формы, но без начислений и без создания заказа.
     Успех — 303 на страницу созданного заказа.
+
+    Если включена оплата (PAYMENTS_ENABLED), после создания заказа
+    запрашивается платёж ЮKassa. При наличии confirmation_url покупатель
+    уходит на страницу оплаты; в demo-режиме (без ключей) — на страницу
+    заказа. Сбой создания платежа заказ не откатывает: он уже оформлен,
+    поэтому страница корзины честно сообщает, что платёж не создан.
     """
     lang = _lang(request)
     payload = _session_payload(request)
@@ -540,6 +571,10 @@ def cart_checkout(
         points = int(points_to_spend.strip() or "0")
     except ValueError:
         points = None
+
+    confirmation_url: str | None = None
+    payment_error: str | None = None
+    order_id: int | None = None
 
     with connection() as conn:
         if points is None:
@@ -573,7 +608,44 @@ def cart_checkout(
                 str(exc),
             )
 
-    return RedirectResponse(f"/orders/{order['id']}", status_code=303)
+        order_id = int(order["id"])
+
+        if config.PAYMENTS_ENABLED:
+            try:
+                payment = payments.create_payment(order)
+                # SAVEPOINT: сбой вставки не откатывает уже созданный заказ.
+                with conn.transaction():
+                    conn.execute(
+                        _PAYMENT_INSERT_SQL,
+                        (
+                            order_id,
+                            payment.get("payment_id"),
+                            payment.get("status") or "pending",
+                            order["total"],
+                            str(order["checkout_token"]),
+                        ),
+                    )
+                confirmation_url = payment.get("confirmation_url")
+            except ValueError as exc:
+                payment_error = (
+                    f"Заказ №{order_id} оформлен, но платёж не создан: {exc}. "
+                    "Откройте заказ в кабинете или свяжитесь с магазином."
+                )
+
+        if payment_error:
+            return _cart_error_page(
+                request,
+                conn,
+                uid,
+                lang,
+                checkout_token or None,
+                form_values,
+                payment_error,
+            )
+
+    if confirmation_url:
+        return RedirectResponse(confirmation_url, status_code=303)
+    return RedirectResponse(f"/orders/{order_id}", status_code=303)
 
 
 # --- Вход покупателя --------------------------------------------------------
@@ -673,23 +745,108 @@ def orders_list(request: Request):
 
 @app.get("/orders/{order_id}", name="order_detail")
 def order_detail(request: Request, order_id: int):
-    """Детали заказа; чужой заказ и несуществующий одинаково дают 404."""
+    """Детали заказа; чужой заказ и несуществующий одинаково дают 404.
+
+    При включённой оплате на странице показывается статус платежа. Сбой
+    чтения платежа не должен превращать заказ в 500: статус оплаты —
+    дополнение к странице.
+    """
     payload = _session_payload(request)
     uid = payload.get("uid")
     if not uid:
         return RedirectResponse("/login", status_code=303)
 
+    payment: dict | None = None
     with connection() as conn:
         order = shop.get_order(conn, order_id, int(uid))
         if order is None:
             raise HTTPException(status_code=404, detail="Заказ не найден")
         items = shop.order_positions(conn, order_id)
+        if config.PAYMENTS_ENABLED:
+            try:
+                payment = payments.get_payment_status(conn, order_id)
+            except Exception:  # noqa: BLE001 — статус оплаты необязателен
+                payment = None
+
+    if payment is not None:
+        payment_label = PAYMENT_STATUS_LABELS.get(
+            payment["status"], payment["status"]
+        )
+    else:
+        payment_label = "платёж не создан"
 
     return _render(
         request,
         "order.html",
-        {"order": order, "items": items},
+        {
+            "order": order,
+            "items": items,
+            "payment": payment,
+            "payment_label": payment_label,
+            "payments_enabled": config.PAYMENTS_ENABLED,
+        },
     )
+
+
+# --- Оплата: вебхук ЮKassa ----------------------------------------------
+
+
+@app.post("/payments/webhook", name="payments_webhook")
+async def payments_webhook(request: Request):
+    """Принять уведомление ЮKassa о платеже.
+
+    Внешний вызов, поэтому CSRF здесь не проверяется (у ЮKassa нет cookie
+    сеанса). Вместо этого запрос подтверждается общим секретом в заголовке
+    X-Webhook-Secret; сравнение идёт в постоянное время. Пока секрет не
+    задан, принимать уведомления нечем — 503, а не тихо проигнорированное
+    событие. Тело запроса и секрет в логи не попадают.
+
+    Бизнес-логика — payments.handle_webhook: 200, если событие распознано и
+    платёж найден, иначе 400 с короткой причиной.
+    """
+    secret = config.PAYMENTS_WEBHOOK_SECRET
+    if not config.PAYMENTS_ENABLED:
+        return JSONResponse(
+            {"ok": False, "reason": "Оплата отключена: PAYMENTS_ENABLED=false"},
+            status_code=503,
+        )
+    if not secret:
+        return JSONResponse(
+            {
+                "ok": False,
+                "reason": "PAYMENTS_WEBHOOK_SECRET не задан: вебхук принимать нечем",
+            },
+            status_code=503,
+        )
+
+    submitted = request.headers.get(WEBHOOK_SECRET_HEADER) or ""
+    if not hmac.compare_digest(submitted.encode(), secret.encode()):
+        return JSONResponse(
+            {"ok": False, "reason": "Неверный секрет вебхука"}, status_code=400
+        )
+
+    try:
+        payload = await request.json()
+    except ValueError:
+        return JSONResponse(
+            {"ok": False, "reason": "Тело вебхука не является JSON"},
+            status_code=400,
+        )
+    if not isinstance(payload, dict):
+        return JSONResponse(
+            {"ok": False, "reason": "Неверный формат уведомления"},
+            status_code=400,
+        )
+
+    with connection() as conn:
+        accepted = payments.handle_webhook(payload, conn)
+
+    if not accepted:
+        return JSONResponse(
+            {"ok": False, "reason": "Событие не распознано или платёж неизвестен"},
+            status_code=400,
+        )
+    return {"ok": True}
 
 
 @app.post("/orders/{order_id}/cancel", name="order_cancel")

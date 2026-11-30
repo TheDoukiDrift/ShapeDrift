@@ -51,6 +51,11 @@ PAYMENTS_ENABLED: bool = _as_bool(os.getenv("PAYMENTS_ENABLED"), default=False)
 # учебном demo-режиме без сети; секреты имеют только тестовый магазин.
 YOOKASSA_SHOP_ID: str = os.getenv("YOOKASSA_SHOP_ID", "").strip()
 YOOKASSA_SECRET_KEY: str = os.getenv("YOOKASSA_SECRET_KEY", "").strip()
+# Секрет приёма вебхука ЮKassa: уведомление приходит без cookie и CSRF,
+# поэтому подлинность запроса подтверждается этим значением в заголовке
+# X-Webhook-Secret. Пусто — эндпоинт вебхука отвечает 503: принимать
+# уведомления нечем. Нужен только для главы об оплате.
+PAYMENTS_WEBHOOK_SECRET: str = os.getenv("PAYMENTS_WEBHOOK_SECRET", "").strip()
 HOST: str = os.getenv("HOST", "127.0.0.1").strip() or "127.0.0.1"
 PORT: int = _as_int(os.getenv("PORT"), default=8000)
 

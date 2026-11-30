@@ -43,6 +43,13 @@
     </div>
   </div>
 
+  {% if payments_enabled %}
+  <div class="panel mt-4 p-4">
+    <h2 class="eyebrow">Оплата</h2>
+    <p class="mt-2">Оплата: {{ payment_label }}{% if payment and payment.paid_at %} · {{ payment.paid_at.strftime('%d.%m.%Y %H:%M') }}{% endif %}</p>
+  </div>
+  {% endif %}
+
   {% if items %}
   <div class="panel mt-6 overflow-hidden">
     <div class="overflow-x-auto">
