@@ -6,7 +6,7 @@
 #
 # Секреты в образ не попадают: .env исключён через .dockerignore, а переменные
 # окружения (DATABASE_URL, SECRET_KEY, COOKIE_SECURE) передаются из compose.yaml.
-FROM python:3.15-slim
+FROM docker.io/library/python:3.15-slim
 
 # Не писать .pyc в контейнер и сразу видеть логи uvicorn в podman logs.
 ENV PYTHONDONTWRITEBYTECODE=1 \
