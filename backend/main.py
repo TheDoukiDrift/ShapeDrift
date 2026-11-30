@@ -33,7 +33,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend import admin_auth, catalog, config, guest_cart, i18n, security
 from backend.config import DATABASE_URL, HOST, PORT
-from backend.database import connection
+from backend.database import connection, health_check
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 TEMPLATES_DIR = BASE_DIR / "frontend" / "templates"
@@ -737,6 +737,10 @@ def set_language(
 def health():
     """Проверка живости: приложение отвечает и база принимает SELECT 1.
 
+    Проверка идёт через общий слой backend.database: адрес передаётся явно
+    из модульной переменной DATABASE_URL, поэтому тесты, которые её
+    подменяют, по-прежнему управляют тем, куда смотрит /health.
+
     Любая проблема с подключением (нет DATABASE_URL, недоступный хост,
     неверный пароль, отсутствующий драйвер) — это 503 с коротким JSON,
     а не 500 и не traceback наружу: мониторингу нужен код, а не стектрейс.
@@ -747,18 +751,9 @@ def health():
             status_code=503,
         )
 
-    try:
-        # Локальный импорт: приложение поднимается даже без psycopg,
-        # а отсутствие драйвера честно отражается в /health как 503.
-        import psycopg
-
-        with psycopg.connect(DATABASE_URL, connect_timeout=3) as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT 1")
-                cur.fetchone()
-    except Exception as exc:  # noqa: BLE001 — наружу отдаём код, не стектрейс
+    if not health_check(DATABASE_URL):
         return JSONResponse(
-            {"status": "error", "detail": f"{type(exc).__name__}: {exc}"},
+            {"status": "error", "detail": "База данных недоступна (SELECT 1 не выполнен)"},
             status_code=503,
         )
 

@@ -73,15 +73,17 @@ WHERE v.product_id = %s
 ORDER BY v.id
 """
 
+# Псевдонимы явные: соединение открывается с row_factory=dict_row, поэтому
+# строки читаются по имени, а не по индексу (row[0] дал бы KeyError).
 _CATEGORIES_SQL = """
-SELECT DISTINCT category
+SELECT DISTINCT category AS category
 FROM products
 WHERE is_published = TRUE
 ORDER BY category
 """
 
 _MATERIALS_SQL = """
-SELECT DISTINCT v.material
+SELECT DISTINCT v.material AS material
 FROM product_variants AS v
 JOIN products AS p ON p.id = v.product_id
 WHERE p.is_published = TRUE
@@ -151,9 +153,9 @@ def list_filters(conn: Connection) -> dict[str, list[str]]:
     """
     with conn.cursor() as cur:
         cur.execute(_CATEGORIES_SQL)
-        categories = [row[0] for row in cur.fetchall()]
+        categories = [row["category"] for row in cur.fetchall()]
 
         cur.execute(_MATERIALS_SQL)
-        materials = [row[0] for row in cur.fetchall()]
+        materials = [row["material"] for row in cur.fetchall()]
 
     return {"categories": categories, "materials": materials}

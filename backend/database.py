@@ -34,8 +34,12 @@ CONNECT_TIMEOUT = 3
 
 
 @contextmanager
-def connection() -> Iterator[psycopg.Connection]:
+def connection(url: str | None = None) -> Iterator[psycopg.Connection]:
     """Открыть соединение на один запрос и закрыть его в любом случае.
+
+    ``url`` по умолчанию берётся из ``config.DATABASE_URL`` в момент вызова:
+    так тесты подменяют адрес через monkeypatch, а явный URL нужен служебным
+    проверкам (health_check) и остаётся необязательным.
 
     Пустой DATABASE_URL — это ошибка конфигурации, а не сбой базы, поэтому
     она поднимается как RuntimeError с понятным текстом. Всё остальное
@@ -45,7 +49,8 @@ def connection() -> Iterator[psycopg.Connection]:
     Соединение коммитится при успешном выходе из блока и откатывается при
     исключении; close() выполняется в finally даже после ошибки.
     """
-    url = config.DATABASE_URL
+    if url is None:
+        url = config.DATABASE_URL
     if not url or not url.strip():
         raise RuntimeError("DATABASE_URL не задан в .env")
 
@@ -80,14 +85,18 @@ def fetchall(sql: str, params: tuple = ()) -> list[dict]:
             return cur.fetchall()
 
 
-def health_check() -> bool:
+def health_check(url: str | None = None) -> bool:
     """Жива ли база: True, если SELECT 1 выполнился, иначе False.
+
+    ``url`` по умолчанию читается из ``config.DATABASE_URL`` в момент вызова;
+    явный адрес передаёт /health, чтобы проверялся именно тот DSN, который
+    показывает приложение (и который подменяют тесты через main.DATABASE_URL).
 
     Исключения наружу не выпускаются: вызывающему (/health, мониторингу)
     нужен булев ответ, а не стектрейс.
     """
     try:
-        with connection() as conn:
+        with connection(url) as conn:
             with conn.cursor() as cur:
                 cur.execute("SELECT 1")
                 cur.fetchone()

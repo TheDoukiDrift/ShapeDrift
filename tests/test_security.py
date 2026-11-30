@@ -39,12 +39,26 @@ def test_sign_and_read_roundtrip() -> None:
     assert security.read_payload(token) == payload
 
 
+def _tamper_signature(token: str) -> str:
+    """Детерминированно испортить подпись токена.
+
+    Меняется ПЕРВЫЙ символ подписи, а не последний: в base64 последний символ
+    может нести только неиспользуемые биты, и подмена иногда декодируется в те
+    же байты — подпись остаётся валидной, тест флейкует. Первый символ всегда
+    кодирует значащие биты, поэтому результат гарантированно другой.
+    """
+    payload, sep, signature = token.rpartition(".")
+    assert sep and len(signature) >= 2, f"токен без полноценной подписи: {token!r}"
+    replacement = "A" if signature[0] != "A" else "B"
+    return f"{payload}.{replacement}{signature[1:]}"
+
+
 def test_tampered_token_is_rejected() -> None:
     token = security.sign_payload(_session_payload())
 
-    # Искажено последнее значение подписи — подпись не совпадёт.
-    tampered = token[:-1] + ("A" if token[-1] != "A" else "B")
+    tampered = _tamper_signature(token)
 
+    assert tampered != token
     assert security.read_payload(tampered) is None
     assert security.read_payload(token + "x") is None
 

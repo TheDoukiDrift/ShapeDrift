@@ -251,10 +251,24 @@ def test_reuses_valid_token(conn) -> None:
         assert cur.fetchone()["count"] == 1
 
 
+def _tamper_signature(token: str) -> str:
+    """Детерминированно испортить подпись токена.
+
+    Меняется ПЕРВЫЙ символ подписи: последний в base64 может кодировать лишь
+    неиспользуемые биты, и подмена иногда декодируется в те же байты —
+    подпись остаётся валидной. Первый символ всегда значащий.
+    """
+    payload, sep, signature = token.rpartition(".")
+    assert sep and len(signature) >= 2, f"токен без полноценной подписи: {token!r}"
+    replacement = "A" if signature[0] != "A" else "B"
+    return f"{payload}.{replacement}{signature[1:]}"
+
+
 def test_tampered_token_creates_new_cart(conn) -> None:
     token, cart_id = _new_guest_cart(conn)
-    tampered = token[:-1] + ("A" if token[-1] != "A" else "B")
+    tampered = _tamper_signature(token)
 
+    assert tampered != token
     new_token, new_cart = guest_cart.ensure_guest_cart(conn, tampered)
 
     assert new_cart != cart_id
