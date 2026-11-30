@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ru" data-theme="light" data-theme-mode="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{% block title %}ShapeDrift{% endblock %}</title>
+
+  <link rel="stylesheet" href="{{ url_for('static', path='css/app.css') }}">
+
+  {# Тема применяется до первой отрисовки, чтобы не было вспышки светлым. #}
+  <script>
+    (function () {
+      var KEY = 'shapedrift-theme';
+      var root = document.documentElement;
+      var mode = 'system';
+      try {
+        var saved = window.localStorage.getItem(KEY);
+        if (saved === 'light' || saved === 'dark' || saved === 'system') mode = saved;
+      } catch (e) {}
+      var dark = mode === 'dark' ||
+        (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      root.setAttribute('data-theme', dark ? 'dark' : 'light');
+      root.setAttribute('data-theme-mode', mode);
+    })();
+  </script>
+
+  {# TODO: vendored-скрипты появятся в frontend/static/vendor/:
+     HTMX 2.0.11 — /static/vendor/htmx.min.js
+     Alpine.js 3.17.5 — /static/vendor/alpine.min.js #}
+  {% block head %}{% endblock %}
+</head>
+<body>
+  <a class="skip" href="#main">К содержимому</a>
+
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="logo" href="{{ url_for('index') }}" aria-label="ShapeDrift — на главную">
+        Shape<span aria-hidden="true">/</span>Drift
+      </a>
+
+      <nav aria-label="Основная навигация">
+        <ul>
+          <li><a href="{{ url_for('index') }}">Каталог</a></li>
+        </ul>
+      </nav>
+
+      <div class="theme-switch" role="group" aria-label="Тема оформления">
+        <button type="button" class="btn btn-sm btn-ghost" data-theme-set="light"
+                aria-pressed="false" title="Светлая тема">Свет</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-theme-set="dark"
+                aria-pressed="false" title="Тёмная тема">Тьма</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-theme-set="system"
+                aria-pressed="true" title="Системная тема">Авто</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="wrap">
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>© ShapeDrift 2026 · 3D-печать по вашим моделям · Рига</p>
+    </div>
+  </footer>
+
+  {# Переключение темы: light / dark / system, выбор хранится в localStorage. #}
+  <script>
+    (function () {
+      var KEY = 'shapedrift-theme';
+      var root = document.documentElement;
+      var mq = window.matchMedia('(prefers-color-scheme: dark)');
+      var mode = 'system';
+
+      function resolve(value) {
+        if (value === 'system') return mq.matches ? 'dark' : 'light';
+        return value === 'dark' ? 'dark' : 'light';
+      }
+
+      function apply(value) {
+        mode = value;
+        root.setAttribute('data-theme', resolve(value));
+        root.setAttribute('data-theme-mode', value);
+        var buttons = document.querySelectorAll('[data-theme-set]');
+        for (var i = 0; i < buttons.length; i++) {
+          var active = buttons[i].getAttribute('data-theme-set') === value;
+          buttons[i].setAttribute('aria-pressed', active ? 'true' : 'false');
+          buttons[i].classList.toggle('is-active', active);
+        }
+      }
+
+      function save(value) {
+        try { window.localStorage.setItem(KEY, value); } catch (e) {}
+      }
+
+      try {
+        var saved = window.localStorage.getItem(KEY);
+        if (saved === 'light' || saved === 'dark' || saved === 'system') mode = saved;
+      } catch (e) {}
+      apply(mode);
+
+      document.addEventListener('click', function (event) {
+        var button = event.target.closest ? event.target.closest('[data-theme-set]') : null;
+        if (!button) return;
+        var next = button.getAttribute('data-theme-set');
+        save(next);
+        apply(next);
+      });
+
+      var onSchemeChange = function () { if (mode === 'system') apply('system'); };
+      if (mq.addEventListener) mq.addEventListener('change', onSchemeChange);
+      else if (mq.addListener) mq.addListener(onSchemeChange);
+    })();
+  </script>
+
+  {% block scripts %}{% endblock %}
+</body>
+</html>

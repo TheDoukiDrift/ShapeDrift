@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+
+{% block title %}ShapeDrift — печать по вашим моделям{% endblock %}
+
+{% block content %}
+<section class="panel hero" aria-labelledby="hero-title">
+  <p class="eyebrow">3D-печать · Рига</p>
+  <h1 id="hero-title">ShapeDrift — печать по вашим моделям</h1>
+  <p>
+    Мастерская 3D-печати: готовые изделия и печать по вашим STL-файлам.
+    Каталог наполняется — скоро здесь появятся товары и калькулятор заказа.
+  </p>
+  <p>
+    <a class="btn btn-primary" href="{{ url_for('index') }}">Каталог</a>
+  </p>
+</section>
+{% endblock %}

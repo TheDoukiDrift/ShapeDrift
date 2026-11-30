@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+
+{% block title %}{{ status_code|default(404) }} — ShapeDrift{% endblock %}
+
+{% block content %}
+<section class="panel" role="alert" aria-labelledby="error-title">
+  <p class="eyebrow">Ошибка {{ status_code|default(404) }}</p>
+  <h1 id="error-title">{{ status_code|default(404) }}</h1>
+  <p>{{ message|default("Что-то пошло не так. Попробуйте вернуться в каталог.") }}</p>
+  <p>
+    <a class="btn btn-primary" href="{{ url_for('index') }}">Вернуться в каталог</a>
+  </p>
+</section>
+{% endblock %}
