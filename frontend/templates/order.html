@@ -3,66 +3,89 @@
 {% block title %}Заказ №{{ order.id }} — ShapeDrift{% endblock %}
 
 {% block content %}
-<nav aria-label="Хлебные крошки">
-  <p><a href="/orders">Мои заказы</a> / Заказ №{{ order.id }}</p>
-</nav>
+<div class="wrap pt-6">
+  <nav aria-label="Хлебные крошки" class="font-mono text-xs text-ink-2">
+    <p>
+      <a class="transition-colors duration-150 hover:text-clay-text" href="/orders">Мои заказы</a>
+      <span aria-hidden="true">/</span>
+      <span>Заказ №{{ order.id }}</span>
+    </p>
+  </nav>
+</div>
 
-<section class="panel" aria-labelledby="order-title">
-  <h1 id="order-title">Заказ №{{ order.id }}</h1>
-  <p>
-    Статус: <strong>{{ status_labels.get(order.status, order.status) }}</strong><br>
-    Оформлен: {{ order.created_at.strftime('%d.%m.%Y %H:%M') }}
-  </p>
-  <p>
-    Получатель: {{ order.recipient_name }}<br>
-    Адрес: {{ order.address }}
-  </p>
-  <p>
-    Баллами списано: {{ order.points_spent }}<br>
-    Баллов начислено: {{ order.points_earned }}
-  </p>
+<section class="wrap pt-6" aria-labelledby="order-title">
+  <div class="flex flex-col gap-3 border-b border-border pb-4 md:flex-row md:items-end md:justify-between">
+    <div>
+      <p class="eyebrow">Заказ · {{ order.created_at.strftime('%d.%m.%Y %H:%M') }}</p>
+      <h1 id="order-title" class="mt-2">Заказ №{{ order.id }}</h1>
+    </div>
+    <p>{% with status=order.status %}{% include "partials/status_badge.html" %}{% endwith %}</p>
+  </div>
+
+  <div class="mt-6 grid gap-4 md:grid-cols-3">
+    <div class="panel p-4">
+      <h2 class="eyebrow">Получатель</h2>
+      <p class="mt-2 font-semibold">{{ order.recipient_name }}</p>
+      <p class="mt-1 text-sm text-ink-2">{{ order.address }}</p>
+    </div>
+    <div class="panel p-4">
+      <h2 class="eyebrow">Баллы</h2>
+      <dl class="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
+        <dt class="text-ink-2">Списано</dt>
+        <dd class="tabular-nums">{{ order.points_spent }}</dd>
+        <dt class="text-ink-2">Начислено</dt>
+        <dd class="tabular-nums">{{ order.points_earned }}</dd>
+      </dl>
+    </div>
+    <div class="panel cut p-4">
+      <h2 class="eyebrow">Итого</h2>
+      <p class="mt-2"><span class="price-tag price-tag--lg">{{ order.total|money }} ₽</span></p>
+    </div>
+  </div>
 
   {% if items %}
-  <table class="table">
-    <caption class="visually-hidden">Позиции заказа</caption>
-    <thead>
-      <tr>
-        <th scope="col">Товар</th>
-        <th scope="col">Вариант</th>
-        <th scope="col">Цена</th>
-        <th scope="col">Кол-во</th>
-        <th scope="col">Сумма</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for item in items %}
-      <tr>
-        <th scope="row">{{ item.product_name }}</th>
-        <td>{{ item.variant_label }}</td>
-        <td>{{ item.price|money }} ₽</td>
-        <td>{{ item.qty }}</td>
-        <td>{{ (item.price * item.qty)|money }} ₽</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-    <tfoot>
-      <tr>
-        <th scope="row" colspan="4">Итого</th>
-        <td><strong>{{ order.total|money }} ₽</strong></td>
-      </tr>
-    </tfoot>
-  </table>
+  <div class="panel mt-6 overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="table">
+        <caption class="sr-only">Позиции заказа</caption>
+        <thead>
+          <tr>
+            <th scope="col">Товар</th>
+            <th scope="col">Вариант</th>
+            <th scope="col">Цена</th>
+            <th scope="col">Кол-во</th>
+            <th scope="col">Сумма</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in items %}
+          <tr>
+            <th scope="row" class="font-semibold">{{ item.product_name }}</th>
+            <td class="text-ink-2">{{ item.variant_label }}</td>
+            <td class="tabular-nums">{{ item.price|money }} ₽</td>
+            <td class="tabular-nums">{{ item.qty }}</td>
+            <td class="tabular-nums">{{ (item.price * item.qty)|money }} ₽</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr>
+            <th scope="row" colspan="4" class="text-right">Итого</th>
+            <td><strong class="tabular-nums">{{ order.total|money }} ₽</strong></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </div>
   {% else %}
-  <p>В заказе нет позиций.</p>
+  <p class="mt-6 text-ink-2">В заказе нет позиций.</p>
   {% endif %}
 
   {% if order.status == 'new' %}
-  <form method="post" action="/orders/{{ order.id }}/cancel"
+  <form class="mt-6" method="post" action="/orders/{{ order.id }}/cancel"
         aria-label="Отменить заказ №{{ order.id }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <p>
-      <button type="submit" class="btn">Отменить заказ</button>
-    </p>
+    <button type="submit" class="btn btn--danger">Отменить заказ</button>
   </form>
   {% endif %}
 </section>

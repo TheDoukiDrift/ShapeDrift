@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+
+{# Каркас админки: стальной сайдбар 240px, плотный контент (§6.8).
+   На мобильном сайдбар становится горизонтальной прокручиваемой полосой. #}
+{% block content %}
+{% set path = request.url.path %}
+<div class="wrap grid gap-6 pt-6 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-8 lg:pt-8">
+  <aside>
+    <div class="panel-dark p-2 lg:sticky lg:top-24">
+      <p class="px-2 py-2 font-mono text-[11px] uppercase tracking-[0.08em] text-[#E3E4DE]/60">
+        Панель управления
+      </p>
+      <nav aria-label="Разделы панели управления">
+        <ul class="flex gap-1 overflow-x-auto lg:flex-col lg:gap-0 lg:overflow-visible">
+          <li>
+            <a class="flex min-h-11 items-center whitespace-nowrap border-l-2 px-3 text-sm transition-colors duration-150 hover:bg-clay-hover/20
+                      {% if path == '/admin' %}border-clay text-[#E3E4DE]{% else %}border-transparent text-[#E3E4DE]/80{% endif %}"
+               href="/admin"{% if path == '/admin' %} aria-current="page"{% endif %}>Обзор</a>
+          </li>
+          <li>
+            <a class="flex min-h-11 items-center whitespace-nowrap border-l-2 px-3 text-sm transition-colors duration-150 hover:bg-clay-hover/20
+                      {% if path.startswith('/admin/products') %}border-clay text-[#E3E4DE]{% else %}border-transparent text-[#E3E4DE]/80{% endif %}"
+               href="/admin/products"{% if path.startswith('/admin/products') %} aria-current="page"{% endif %}>Товары</a>
+          </li>
+          <li>
+            <a class="flex min-h-11 items-center whitespace-nowrap border-l-2 px-3 text-sm transition-colors duration-150 hover:bg-clay-hover/20
+                      {% if path.startswith('/admin/orders') %}border-clay text-[#E3E4DE]{% else %}border-transparent text-[#E3E4DE]/80{% endif %}"
+               href="/admin/orders"{% if path.startswith('/admin/orders') %} aria-current="page"{% endif %}>Заказы</a>
+          </li>
+          <li class="border-t border-border/60 lg:mt-2 lg:pt-2">
+            <a class="flex min-h-11 items-center whitespace-nowrap border-l-2 border-transparent px-3 text-sm text-[#E3E4DE]/80 transition-colors duration-150 hover:bg-clay-hover/20"
+               href="/">Витрина магазина</a>
+          </li>
+        </ul>
+      </nav>
+    </div>
+  </aside>
+
+  <div class="min-w-0">
+    {% block admin_content %}{% endblock %}
+  </div>
+</div>
+{% endblock %}

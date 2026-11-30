@@ -25,44 +25,106 @@
     })();
   </script>
 
-  {# TODO: vendored-скрипты появятся в frontend/static/vendor/:
-     HTMX 2.0.11 — /static/vendor/htmx.min.js
-     Alpine.js 3.17.5 — /static/vendor/alpine.min.js #}
+  {# HTMX 2.0.11 — boost навигации; Alpine.js 3.17.5 — мгновенный пересчёт цены варианта.
+     Файлы лежат в frontend/static/vendor/ (самохостинг, без CDN). #}
+  <script defer src="/static/vendor/htmx.min.js"></script>
+  <script defer src="/static/vendor/alpine.min.js"></script>
   {% block head %}{% endblock %}
 </head>
-<body>
+<body class="flex min-h-dvh flex-col">
   <a class="skip" href="#main">К содержимому</a>
 
-  <header class="site-header">
-    <div class="wrap header-inner">
-      <a class="logo" href="{{ url_for('index') }}" aria-label="ShapeDrift — на главную">
-        Shape<span aria-hidden="true">/</span>Drift
-      </a>
+  {# Шапка: тёмная плашка с диагональным нижним срезом, не инвертируется темой (§6.1). #}
+  <header class="sticky top-0 z-40 cut-b border-b border-border bg-bark-panel text-[#E3E4DE]">
+    <div class="wrap relative flex h-14 items-center justify-between gap-3 md:h-16">
+      {% with logo_href='/' %}{% include "partials/logo.html" %}{% endwith %}
 
-      <nav aria-label="Основная навигация">
-        <ul>
-          <li><a href="{{ url_for('index') }}">Каталог</a></li>
-        </ul>
+      <nav hx-boost="true" class="hidden items-center gap-6 text-sm lg:flex" aria-label="Основная навигация">
+        <a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/">Каталог</a>
+        <a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/orders">Мои заказы</a>
       </nav>
 
-      <div class="theme-switch" role="group" aria-label="Тема оформления">
-        <button type="button" class="btn btn-sm btn-ghost" data-theme-set="light"
-                aria-pressed="false" title="Светлая тема">Свет</button>
-        <button type="button" class="btn btn-sm btn-ghost" data-theme-set="dark"
-                aria-pressed="false" title="Тёмная тема">Тьма</button>
-        <button type="button" class="btn btn-sm btn-ghost" data-theme-set="system"
-                aria-pressed="true" title="Системная тема">Авто</button>
+      <div class="flex items-center gap-1 sm:gap-2">
+        <div class="hidden border border-border sm:flex" role="group" aria-label="Тема оформления">
+          <button type="button" class="theme-btn" data-theme-set="light"
+                  aria-pressed="false" title="Светлая тема">Свет</button>
+          <button type="button" class="theme-btn border-x border-border" data-theme-set="dark"
+                  aria-pressed="false" title="Тёмная тема">Тьма</button>
+          <button type="button" class="theme-btn" data-theme-set="system"
+                  aria-pressed="true" title="Системная тема">Авто</button>
+        </div>
+
+        <a class="flex h-11 w-11 items-center justify-center text-[#E3E4DE] transition-colors duration-150 hover:bg-clay-hover hover:text-[#241512]"
+           href="/cart" aria-label="Корзина">
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="1.7" stroke-linecap="square" aria-hidden="true" focusable="false">
+            <path d="M2 3h3l2.6 11.2h10.1L20 7H6.2"/>
+            <path d="M9.5 20.2a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4Z"/>
+            <path d="M17.5 20.2a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4Z"/>
+          </svg>
+        </a>
+
+        <a class="hidden px-2 py-2 text-sm text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092] sm:inline-block"
+           href="/login">Войти</a>
+
+        <details class="nav-details lg:hidden">
+          <summary aria-label="Открыть меню">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="1.7" stroke-linecap="square" aria-hidden="true" focusable="false">
+              <path d="M4 7h16M4 12h16M4 17h16"/>
+            </svg>
+          </summary>
+          <div class="absolute inset-x-0 top-full border-b border-border bg-bark-panel p-3">
+            <nav hx-boost="true" aria-label="Мобильная навигация">
+              <ul class="flex flex-col">
+                <li><a class="flex min-h-12 items-center border-b border-border/60 px-2 text-sm hover:text-[#D9A092]" href="/">Каталог</a></li>
+                <li><a class="flex min-h-12 items-center border-b border-border/60 px-2 text-sm hover:text-[#D9A092]" href="/orders">Мои заказы</a></li>
+                <li><a class="flex min-h-12 items-center border-b border-border/60 px-2 text-sm hover:text-[#D9A092]" href="/cart">Корзина</a></li>
+                <li><a class="flex min-h-12 items-center px-2 text-sm hover:text-[#D9A092]" href="/login">Войти</a></li>
+              </ul>
+            </nav>
+            <div class="mt-3 flex border border-border sm:hidden" role="group" aria-label="Тема оформления (меню)">
+              <button type="button" class="theme-btn flex-1" data-theme-set="light"
+                      aria-pressed="false">Свет</button>
+              <button type="button" class="theme-btn flex-1 border-x border-border" data-theme-set="dark"
+                      aria-pressed="false">Тьма</button>
+              <button type="button" class="theme-btn flex-1" data-theme-set="system"
+                      aria-pressed="true">Авто</button>
+            </div>
+          </div>
+        </details>
       </div>
     </div>
   </header>
 
-  <main id="main" class="wrap">
+  <main id="main" class="flex-1">
     {% block content %}{% endblock %}
   </main>
 
-  <footer class="site-footer">
-    <div class="wrap">
-      <p>© ShapeDrift 2026 · 3D-печать по вашим моделям · Рига</p>
+  {# Футер — та же тёмная плашка, без инверсии (§2.3). #}
+  <footer class="mt-16 border-t border-border bg-bark-panel text-[#E3E4DE]">
+    <div class="wrap grid gap-8 py-10 md:grid-cols-[1fr_auto]">
+      <div>
+        {% with logo_href='/' %}{% include "partials/logo.html" %}{% endwith %}
+        <p class="mt-3 max-w-sm text-sm text-[#E3E4DE]/75">
+          Мастерская 3D-печати в Риге: печать по STL-файлам и готовые изделия.
+          PLA, PETG, ABS, слой 0,2 мм.
+        </p>
+      </div>
+      <nav hx-boost="true" aria-label="Навигация в подвале">
+        <ul class="grid gap-2 text-sm sm:grid-cols-2 sm:gap-x-10">
+          <li><a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/">Каталог</a></li>
+          <li><a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/cart">Корзина</a></li>
+          <li><a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/orders">Мои заказы</a></li>
+          <li><a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/admin/login">Панель управления</a></li>
+        </ul>
+      </nav>
+    </div>
+    <div class="border-t border-border">
+      <div class="wrap flex flex-col gap-1 py-4 text-xs text-[#E3E4DE]/70 sm:flex-row sm:items-center sm:justify-between">
+        <p>© ShapeDrift 2026 · 3D-печать по вашим моделям · Рига</p>
+        <p class="font-mono">Секция витрины · этаж 1</p>
+      </div>
     </div>
   </footer>
 

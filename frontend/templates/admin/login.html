@@ -3,35 +3,41 @@
 {% block title %}Вход администратора — ShapeDrift{% endblock %}
 
 {% block content %}
-<section class="panel" aria-labelledby="admin-login-title">
-  <h1 id="admin-login-title">Панель управления</h1>
-  <p>Первый шаг: логин и пароль. Затем на телефон придёт код подтверждения
-    (в учебной версии — значение из настроек).</p>
+<section class="wrap max-w-lg pt-10 md:pt-16" aria-labelledby="admin-login-title">
+  <p class="eyebrow">Служебный вход · сталь</p>
+  <h1 id="admin-login-title" class="mt-2">Панель управления</h1>
+  <p class="mt-3 text-ink-2">
+    Первый шаг: логин и пароль. Затем на телефон придёт код подтверждения
+    (в учебной версии — значение из настроек).
+  </p>
 
   {% if error %}
-  <p role="alert" class="form-error">{{ error }}</p>
+  <div class="form-error mt-5" role="alert"><span aria-hidden="true">!</span> {{ error }}</div>
   {% endif %}
 
-  <form method="post" action="/admin/login" aria-label="Вход администратора">
+  <form class="panel cut mt-6 grid gap-4 p-5 md:p-6" method="post" action="/admin/login"
+        aria-label="Вход администратора">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
     <p>
-      <label for="login">Логин</label>
-      <input id="login" name="login" type="text" value="{{ login }}"
+      <label class="label" for="login">Логин</label>
+      <input class="field" id="login" name="login" type="text" value="{{ login }}"
              autocomplete="username" required>
     </p>
 
     <p>
-      <label for="password">Пароль</label>
-      <input id="password" name="password" type="password"
+      <label class="label" for="password">Пароль</label>
+      <input class="field" id="password" name="password" type="password"
              autocomplete="current-password" required>
     </p>
 
-    <p>
-      <button type="submit" class="btn btn-primary">Продолжить</button>
+    <p class="pt-1">
+      <button type="submit" class="btn btn--primary btn--lg w-full sm:w-auto">Продолжить</button>
     </p>
   </form>
 
-  <p><a href="/">Вернуться в каталог</a></p>
+  <p class="mt-5 text-sm">
+    <a class="text-steel-text underline-offset-4 hover:underline" href="/">Вернуться в каталог</a>
+  </p>
 </section>
 {% endblock %}

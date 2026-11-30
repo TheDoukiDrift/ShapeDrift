@@ -1,19 +1,35 @@
-{% extends "base.html" %}
+{% extends "admin/_layout.html" %}
 
 {% block title %}Панель управления — ShapeDrift{% endblock %}
 
-{% block content %}
-<section class="panel" aria-labelledby="admin-title">
-  <h1 id="admin-title">Панель управления</h1>
-  <p>Вход выполнен. Разделы управления подключаются на следующих этапах.</p>
+{% block admin_content %}
+<section aria-labelledby="admin-title">
+  <p class="eyebrow">Служебный слой · сталь</p>
+  <h1 id="admin-title" class="mt-2">Панель управления</h1>
+  <p class="mt-3 max-w-prose text-ink-2">
+    Вход выполнен. Отсюда управляем каталогом и заказами: товары, варианты,
+    статусы и отмена заказов.
+  </p>
 
-  <nav aria-label="Разделы панели управления">
-    <ul class="admin-nav">
-      <li><a class="btn" href="/admin/products">Товары</a></li>
-      <li><a class="btn" href="/admin/orders">Заказы</a></li>
-    </ul>
-  </nav>
-
-  <p><a href="/">Открыть витрину магазина</a></p>
+  <div class="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+    <a class="panel cut lift flex flex-col gap-2 p-5 hover:text-ink" href="/admin/products">
+      <p class="eyebrow">Каталог</p>
+      <p class="font-heading text-xl font-bold">Товары</p>
+      <p class="text-sm text-ink-2">Создание и правка товаров, фотографии, варианты «материал × цвет».</p>
+      <span class="mt-auto pt-3 font-mono text-xs text-steel-text">Открыть →</span>
+    </a>
+    <a class="panel cut lift flex flex-col gap-2 p-5 hover:text-ink" href="/admin/orders">
+      <p class="eyebrow">Заказы</p>
+      <p class="font-heading text-xl font-bold">Очередь заказов</p>
+      <p class="text-sm text-ink-2">Статусы, покупатели, адреса доставки и отмена в допустимом переходе.</p>
+      <span class="mt-auto pt-3 font-mono text-xs text-steel-text">Открыть →</span>
+    </a>
+    <a class="panel cut lift flex flex-col gap-2 p-5 hover:text-ink" href="/">
+      <p class="eyebrow">Витрина</p>
+      <p class="font-heading text-xl font-bold">Магазин</p>
+      <p class="text-sm text-ink-2">Так каталог видят покупатели. Проверка после публикации товара.</p>
+      <span class="mt-auto pt-3 font-mono text-xs text-steel-text">Открыть →</span>
+    </a>
+  </div>
 </section>
 {% endblock %}

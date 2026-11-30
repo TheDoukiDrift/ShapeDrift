@@ -3,46 +3,58 @@
 {% block title %}Мои заказы — ShapeDrift{% endblock %}
 
 {% block content %}
-<section class="panel" aria-labelledby="orders-title">
-  <h1 id="orders-title">Мои заказы</h1>
+<section class="wrap pt-8 md:pt-12" aria-labelledby="orders-title">
+  <p class="eyebrow">Кабинет · история заказов</p>
+  <h1 id="orders-title" class="mt-2">Мои заказы</h1>
 
   {% if orders %}
-  <table class="table">
-    <caption class="visually-hidden">Список заказов</caption>
-    <thead>
-      <tr>
-        <th scope="col">Номер</th>
-        <th scope="col">Дата</th>
-        <th scope="col">Статус</th>
-        <th scope="col">Сумма</th>
-        <th scope="col">Действия</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for order in orders %}
-      <tr>
-        <th scope="row"><a href="/orders/{{ order.id }}">№{{ order.id }}</a></th>
-        <td>{{ order.created_at.strftime('%d.%m.%Y %H:%M') }}</td>
-        <td>{{ status_labels.get(order.status, order.status) }}</td>
-        <td>{{ order.total|money }} ₽</td>
-        <td>
-          {% if order.status == 'new' %}
-          <form method="post" action="/orders/{{ order.id }}/cancel"
-                aria-label="Отменить заказ №{{ order.id }}">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button type="submit" class="btn btn-sm">Отменить</button>
-          </form>
-          {% else %}
-          <span class="muted">—</span>
-          {% endif %}
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+  <div class="panel mt-6 overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="table">
+        <caption class="sr-only">Список заказов</caption>
+        <thead>
+          <tr>
+            <th scope="col">Номер</th>
+            <th scope="col">Дата</th>
+            <th scope="col">Статус</th>
+            <th scope="col">Сумма</th>
+            <th scope="col">Действия</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for order in orders %}
+          <tr>
+            <th scope="row" class="font-normal">
+              <a class="font-semibold underline-offset-4 hover:underline" href="/orders/{{ order.id }}">№{{ order.id }}</a>
+            </th>
+            <td class="whitespace-nowrap font-mono text-xs text-ink-2">
+              {{ order.created_at.strftime('%d.%m.%Y %H:%M') }}
+            </td>
+            <td>{% with status=order.status %}{% include "partials/status_badge.html" %}{% endwith %}</td>
+            <td class="tabular-nums">{{ order.total|money }} ₽</td>
+            <td>
+              {% if order.status == 'new' %}
+              <form method="post" action="/orders/{{ order.id }}/cancel"
+                    aria-label="Отменить заказ №{{ order.id }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn btn--ghost btn--sm">Отменить</button>
+              </form>
+              {% else %}
+              <span class="text-ink-2" aria-hidden="true">—</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
   {% else %}
-  <p>Заказов пока нет.</p>
-  <p><a class="btn btn-primary" href="/">Перейти в каталог</a></p>
+  <div class="panel cut mt-6 px-5 py-10">
+    <p class="font-heading text-2xl font-bold">Заказов пока нет</p>
+    <p class="mt-2 max-w-lg text-ink-2">Здесь появятся ваши заказы, их статусы и суммы.</p>
+    <p class="mt-5"><a class="btn btn--primary" href="/">Перейти в каталог</a></p>
+  </div>
   {% endif %}
 </section>
 {% endblock %}

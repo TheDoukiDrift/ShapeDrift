@@ -32,8 +32,12 @@
   html {
     -webkit-text-size-adjust: 100%;
     scroll-behavior: smooth;
+    scroll-padding-top: 4.5rem;          /* якоря не прячутся под липкой шапкой */
   }
-  body { @apply bg-paper text-ink font-body antialiased; }
+  body {
+    @apply bg-paper text-ink font-body antialiased;
+    overflow-x: clip;                    /* 320px без горизонтальной прокрутки */
+  }
 
   /* Обычный регистр: капс — только у служебных микрометок в разметке (§5.1.1). */
   h1, h2, h3, h4, h5, h6, p, li, a, button, input, select, textarea {
@@ -62,6 +66,10 @@
   }
 
   ::selection { background: var(--color-clay); color: var(--color-bark-panel); }
+
+  /* <summary> — часть языка: плотная строка без штатного маркера. */
+  summary { list-style: none; }
+  summary::-webkit-details-marker { display: none; }
 
   /* Фокус никогда не убирается (§3.3). */
   :focus-visible {
@@ -142,6 +150,115 @@
     @apply border border-border bg-transparent text-ink
            hover:border-clay hover:bg-clay hover:text-[#241512];
   }
+
+  /* Destructive: кирпичная заливка, светлый текст (5.60:1). */
+  .btn--danger {
+    @apply border border-error bg-error text-[#E3E4DE] hover:opacity-90;
+  }
+
+  .btn--sm { @apply px-3 py-1.5 text-xs; }
+  .btn--lg { @apply px-6 py-3 text-base; }
+
+  /* Тёмная плашка: шапка, футер, админ-сайдбар. Не инвертируется темой. */
+  .panel-dark {
+    @apply border border-border bg-bark-panel text-[#E3E4DE];
+  }
+
+  /* Поля: прямоугольные, фон surface, фокус — 2px steel (§6.6). */
+  .field {
+    @apply w-full border border-border bg-surface px-3 py-2.5 text-sm text-ink
+           placeholder:text-ink-2
+           focus-visible:border-steel focus-visible:outline-none
+           focus-visible:ring-2 focus-visible:ring-steel;
+  }
+  .label {
+    @apply mb-1.5 block text-[0.8125rem] font-semibold text-ink-2;
+  }
+  .hint {
+    @apply mt-1 block text-[0.8125rem] leading-snug text-ink-2;
+  }
+  .form-error {
+    @apply border border-error bg-error/10 px-3 py-2 text-sm text-error;
+  }
+
+  /* Skip-link: виден только по фокусу (§3.3). */
+  .skip {
+    @apply absolute left-2 top-2 z-50 -translate-y-24 bg-clay px-4 py-2.5
+           text-sm font-semibold text-bark-panel
+           transition-transform duration-150 ease-drift
+           focus:translate-y-0;
+  }
+
+  /* Техметка-надзаголовок: 11px моно, uppercase допустим (§5.1.1). */
+  .eyebrow {
+    @apply font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-2;
+  }
+
+  /* Бирка цены — терракотовый параллелограмм, тёмный текст (§6.3). */
+  .price-tag {
+    @apply inline-block whitespace-nowrap bg-clay px-3.5 py-1 font-mono
+           text-sm font-bold tabular-nums text-bark-panel;
+    clip-path: polygon(8% 0, 100% 0, 92% 100%, 0 100%);
+  }
+  .price-tag--lg {
+    @apply px-5 py-2 text-2xl;
+  }
+
+  /* Микрометки: материал/категория и статусы заказов (§6.5). */
+  .badge {
+    @apply inline-flex items-center gap-1 border border-border px-2 py-0.5
+           font-mono text-[11px] uppercase tracking-[0.08em] text-ink-2;
+  }
+  .badge--clay { @apply border-clay bg-clay text-bark-panel; }
+  .badge--steel { @apply border-steel bg-steel text-bark-panel; }
+  .badge--warning { @apply border-warning bg-warning text-bark-panel; }
+
+  .status {
+    @apply inline-flex items-center gap-1.5 whitespace-nowrap border px-2 py-0.5
+           font-mono text-[11px] font-medium uppercase tracking-[0.08em];
+  }
+  .status--new { @apply border-steel text-steel-text; }
+  .status--accepted { @apply border-steel bg-steel text-bark-panel; }
+  .status--completed { @apply border-success bg-success text-[#241512]; }
+  .status--rejected { @apply border-error text-error; }
+  .status--cancelled { @apply border-error text-error; }
+
+  /* Таблицы: на surface, плотные строки, стальные заголовки (§6.8). */
+  .table {
+    @apply w-full border-collapse text-left text-sm;
+  }
+  .table thead th {
+    @apply border-b border-border px-3 py-2 font-mono text-[11px] font-semibold
+           uppercase tracking-[0.08em] text-steel-text;
+  }
+  .table tbody th,
+  .table tbody td {
+    @apply border-b border-border px-3 py-3 align-top;
+  }
+  .table tbody tr {
+    @apply transition-colors duration-150 hover:bg-clay-hover/20;
+  }
+  .table tfoot th,
+  .table tfoot td {
+    @apply px-3 py-3;
+  }
+
+  /* Нативное мобильное меню шапки (<details>) без своей JS-логики. */
+  .nav-details summary {
+    @apply flex h-11 w-11 cursor-pointer items-center justify-center
+           transition-colors duration-150 hover:bg-clay-hover/20;
+    list-style: none;
+  }
+  .nav-details summary::-webkit-details-marker { display: none; }
+
+  /* Сегментированный переключатель темы (§6.1): активное — подчёркивание clay. */
+  .theme-btn {
+    @apply px-2.5 py-1.5 text-xs font-medium transition-colors duration-150
+           hover:bg-clay-hover/20;
+  }
+  .theme-btn.is-active {
+    box-shadow: inset 0 -2px 0 var(--color-clay);
+  }
 }
 
 /* --- 4. Утилиты --- */
@@ -150,6 +267,12 @@
 @utility cut {
   --cut: 18px;
   clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, 0 100%);
+}
+
+/* Срез нижней кромки — для шапки и футера (§6.1). */
+@utility cut-b {
+  --cut: 14px;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--cut)), 0 100%);
 }
 
 /* Диагональный hover: 2–3px по диагонали */
@@ -188,6 +311,23 @@
     color-mix(in srgb, var(--color-ink) 5%, transparent) 0 1px,
     transparent 1px 4px
   );
+}
+
+/* Полоса, пробегающая по нижней кромке карточки при hover (§4.2). */
+@utility sweep {
+  position: relative;
+  overflow: hidden;
+  &::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0 0;
+    height: 2px;
+    background: var(--color-clay);
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 160ms var(--ease-drift);
+  }
+  &:hover::after { transform: scaleX(1); }
 }
 
 /* --- 5. Reduced motion (§3.4) --- */

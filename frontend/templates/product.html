@@ -3,55 +3,88 @@
 {% block title %}{{ product.name }} — ShapeDrift{% endblock %}
 
 {% block content %}
-<nav aria-label="Хлебные крошки">
-  <p><a href="/">{{ t('nav.catalog') }}</a> / {{ product.name }}</p>
-</nav>
-
-<article class="panel product" aria-labelledby="product-title">
-  {% if product.photo %}
-  <img class="product-photo" src="{{ url_for('static', path='uploads/' ~ product.photo) }}"
-       alt="{{ product.name }}">
-  {% endif %}
-
-  <div class="product-info">
-    <h1 id="product-title">{{ product.name }}</h1>
-    <p class="product-meta">
-      {{ product.category }}{% if product.brand %} · {{ product.brand }}{% endif %}
-      · SKU {{ product.sku }}
+<div class="wrap pt-6">
+  <nav aria-label="Хлебные крошки" class="font-mono text-xs text-ink-2">
+    <p>
+      <a class="transition-colors duration-150 hover:text-clay-text" href="/">{{ t('nav.catalog') }}</a>
+      <span aria-hidden="true">/</span>
+      <span>{{ product.name }}</span>
     </p>
-    <p>Базовая цена: <strong>{{ product.price|money }} ₽</strong></p>
+  </nav>
+</div>
+
+{% set first_variant = product.variants[0] if product.variants else none %}
+<article class="wrap grid gap-6 pt-6 md:grid-cols-2 md:gap-10"
+         aria-labelledby="product-title"
+         {% if first_variant %}x-data="{ price: '{{ first_variant.effective_price|money }} ₽' }"{% endif %}>
+
+  {# Медиа-зона: единственное разрешённое место текстуры .layers (§1.3). #}
+  <div class="panel cut layers aspect-[4/5] bg-paper/40 md:aspect-[4/5]">
+    {% if product.photo %}
+    <img class="h-full w-full object-contain p-4"
+         src="{{ url_for('static', path='uploads/' ~ product.photo) }}"
+         alt="{{ product.name }} — {{ product.category }}, 3D-печать">
+    {% else %}
+    {% with label='Силуэт изделия «' ~ product.name ~ '»' %}
+    {% include "partials/placeholder.html" %}
+    {% endwith %}
+    {% endif %}
+  </div>
+
+  <div class="flex flex-col gap-5">
+    <div>
+      <p class="eyebrow">Готовое изделие · {{ product.category }}</p>
+      <h1 id="product-title" class="mt-2">{{ product.name }}</h1>
+      <p class="mt-2 text-sm text-ink-2">
+        {% if product.brand %}{{ product.brand }} · {% endif %}SKU {{ product.sku }}
+      </p>
+    </div>
+
+    <p class="price-tag price-tag--lg">
+      <span aria-live="polite"{% if first_variant %} x-text="price"{% endif %}>{{ (first_variant.effective_price if first_variant else product.price)|money }} ₽</span>
+    </p>
 
     {% if product.description %}
-    <p>{{ product.description }}</p>
+    <p class="max-w-prose">{{ product.description }}</p>
     {% endif %}
 
-    {% if product.variants %}
-    <form method="post" action="/cart/add" class="add-to-cart" aria-label="Добавить товар в корзину">
+    {% if first_variant %}
+    <form method="post" action="/cart/add" class="panel grid gap-4 p-4 md:p-5"
+          aria-label="Добавить товар в корзину">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
       <p>
-        <label for="variant_id">Материал и цвет</label>
-        <select id="variant_id" name="variant_id" required>
+        <label class="label" for="variant_id">Материал и цвет</label>
+        <select class="field" id="variant_id" name="variant_id" required
+                x-on:change="price = $event.target.selectedOptions[0].dataset.price">
           {% for variant in product.variants %}
-          <option value="{{ variant.id }}"{% if not variant.available %} disabled{% endif %}>
+          <option value="{{ variant.id }}"
+                  data-price="{{ variant.effective_price|money }} ₽"
+                  {% if not variant.available %}disabled{% endif %}>
             {{ variant.label }} — {{ variant.effective_price|money }} ₽{% if not variant.available %} (нет в наличии){% endif %}
           </option>
           {% endfor %}
         </select>
+        <span class="hint">Цена в бирке меняется сразу при выборе варианта, без запроса к серверу.</span>
       </p>
 
       <p>
-        <label for="qty">Количество</label>
-        <input id="qty" name="qty" type="number" min="1" max="99" value="1" step="1" required>
+        <label class="label" for="qty">Количество</label>
+        <input class="field max-w-28" id="qty" name="qty" type="number"
+               min="1" max="99" value="1" step="1" required>
       </p>
 
-      <p>
-        <button type="submit" class="btn btn-primary">В корзину</button>
-        <a class="btn btn-ghost" href="/cart">Корзина</a>
+      <p class="flex flex-wrap gap-2">
+        <button type="submit" class="btn btn--primary">В корзину</button>
+        <a class="btn btn--ghost" href="/cart">Корзина</a>
       </p>
     </form>
     {% else %}
-    <p>У товара пока нет доступных вариантов.</p>
+    <div class="panel px-5 py-6">
+      <p class="font-heading text-lg font-bold">Нет доступных вариантов</p>
+      <p class="mt-2 text-ink-2">У товара пока нет вариантов «материал × цвет». Загляните позже.</p>
+      <p class="mt-4"><a class="btn btn--ghost" href="/">Вернуться в каталог</a></p>
+    </div>
     {% endif %}
   </div>
 </article>

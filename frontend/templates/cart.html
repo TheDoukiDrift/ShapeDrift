@@ -3,102 +3,120 @@
 {% block title %}{{ t('cart.title') }} — ShapeDrift{% endblock %}
 
 {% block content %}
-<section class="panel" aria-labelledby="cart-title">
-  <h1 id="cart-title">{{ t('cart.title') }}</h1>
+<section class="wrap pt-8 md:pt-12" aria-labelledby="cart-title">
+  <p class="eyebrow">Корзина · этаж 2</p>
+  <h1 id="cart-title" class="mt-2">{{ t('cart.title') }}</h1>
 
   {% if error %}
-  <p role="alert" class="form-error">{{ error }}</p>
+  <div class="form-error mt-5" role="alert">{{ error }}</div>
   {% endif %}
 
   {% if lines %}
-  <table class="table cart-table">
-    <caption class="visually-hidden">Позиции корзины</caption>
-    <thead>
-      <tr>
-        <th scope="col">Товар</th>
-        <th scope="col">Вариант</th>
-        <th scope="col">Цена</th>
-        <th scope="col">Кол-во</th>
-        <th scope="col">Сумма</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for line in lines %}
-      <tr>
-        <th scope="row">
-          {% if line.product_id %}
-          <a href="/products/{{ line.product_id }}">{{ line.name }}</a>
-          {% else %}
-          {{ line.name }}
-          {% endif %}
-        </th>
-        <td>{{ line.label }}</td>
-        <td>{{ line.price|money }} ₽</td>
-        <td>{{ line.qty }}</td>
-        <td>{{ line.line_total|money }} ₽</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-    <tfoot>
-      <tr>
-        <th scope="row" colspan="4">Итого</th>
-        <td><strong>{{ total|money }} ₽</strong></td>
-      </tr>
-    </tfoot>
-  </table>
+  <div class="panel mt-6 overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="table">
+        <caption class="sr-only">Позиции корзины</caption>
+        <thead>
+          <tr>
+            <th scope="col">Товар</th>
+            <th scope="col">Вариант</th>
+            <th scope="col">Цена</th>
+            <th scope="col">Кол-во</th>
+            <th scope="col">Сумма</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for line in lines %}
+          <tr>
+            <th scope="row" class="font-normal">
+              {% if line.product_id %}
+              <a class="font-semibold underline-offset-4 hover:underline" href="/products/{{ line.product_id }}">{{ line.name }}</a>
+              {% else %}
+              {{ line.name }}
+              {% endif %}
+            </th>
+            <td class="text-ink-2">{{ line.label }}</td>
+            <td class="tabular-nums">{{ line.price|money }} ₽</td>
+            <td class="tabular-nums">{{ line.qty }}</td>
+            <td class="tabular-nums">{{ line.line_total|money }} ₽</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr>
+            <th scope="row" colspan="4" class="text-right">Итого</th>
+            <td>
+              <span class="price-tag">{{ total|money }} ₽</span>
+            </td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </div>
 
   {% if is_logged_in %}
-  <form class="checkout" method="post" action="/cart/checkout" aria-label="Оформление заказа">
+  <form class="panel mt-6 grid gap-5 p-4 md:grid-cols-2 md:p-6"
+        method="post" action="/cart/checkout" aria-labelledby="checkout-title">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {# Токен формы: повторная отправка того же токена не создаёт второй заказ. #}
     <input type="hidden" name="checkout_token" value="{{ checkout_token }}">
 
-    <fieldset>
-      <legend>Оформление заказа</legend>
+    <div class="md:col-span-2">
+      <h2 id="checkout-title" class="font-heading text-xl font-bold">Оформление заказа</h2>
+      <p class="mt-1 text-sm text-ink-2">Доставка по Риге и ЕС. Баллы списываются в момент оформления.</p>
+    </div>
 
-      <p>
-        <label for="recipient_name">Получатель</label>
-        <input id="recipient_name" name="recipient_name" type="text"
-               value="{{ form.get('recipient_name', '') }}"
-               autocomplete="name" required>
-      </p>
+    <p>
+      <label class="label" for="recipient_name">Получатель</label>
+      <input class="field" id="recipient_name" name="recipient_name" type="text"
+             value="{{ form.get('recipient_name', '') }}"
+             autocomplete="name" required>
+    </p>
 
-      <p>
-        <label for="address">Адрес доставки</label>
-        <input id="address" name="address" type="text"
-               value="{{ form.get('address', '') }}"
-               autocomplete="street-address" required>
-      </p>
+    <p>
+      <label class="label" for="address">Адрес доставки</label>
+      <input class="field" id="address" name="address" type="text"
+             value="{{ form.get('address', '') }}"
+             autocomplete="street-address" required>
+    </p>
 
-      <p>
-        <label for="points_to_spend">Списать баллов</label>
-        <input id="points_to_spend" name="points_to_spend" type="number"
-               min="0" max="{{ max_points }}" step="1"
-               value="{{ form.get('points_to_spend', 0) }}">
-        <span class="hint">
-          Доступно к списанию: {{ max_points }} из {{ points_balance }} баллов
-          (не более 30 % суммы заказа).
-        </span>
-      </p>
+    <p>
+      <label class="label" for="points_to_spend">Списать баллов</label>
+      <input class="field max-w-40" id="points_to_spend" name="points_to_spend" type="number"
+             min="0" max="{{ max_points }}" step="1"
+             value="{{ form.get('points_to_spend', 0) }}">
+      <span class="hint">
+        Доступно к списанию: {{ max_points }} из {{ points_balance }} баллов
+        (не более 30 % суммы заказа).
+      </span>
+    </p>
 
-      <p class="checkout-total">
-        Сумма товаров: <strong>{{ total|money }} ₽</strong>.
-        Баллы уменьшат сумму к оплате и спишутся с баланса.
+    <div class="flex flex-col justify-between gap-4 border-t border-border pt-4 md:col-span-2 md:flex-row md:items-end">
+      <p class="text-sm text-ink-2">
+        Сумма товаров: <strong class="text-ink">{{ total|money }} ₽</strong>.
+        Баллы уменьшат сумму к оплате.
       </p>
-
-      <p>
-        <button type="submit" class="btn btn-primary">Оформить заказ</button>
-      </p>
-    </fieldset>
+      <p><button type="submit" class="btn btn--primary">Оформить заказ</button></p>
+    </div>
   </form>
   {% else %}
-  <p>Оформить заказ можно после входа по телефону.</p>
-  <p><a class="btn btn-primary" href="/login">Войти, чтобы оформить заказ</a></p>
+  <div class="panel mt-6 px-5 py-6">
+    <p class="font-heading text-lg font-bold">Нужен вход</p>
+    <p class="mt-2 text-ink-2">Оформить заказ можно после входа по телефону: так заказ привяжется к аккаунту и баллам.</p>
+    <p class="mt-4"><a class="btn btn--primary" href="/login">Войти, чтобы оформить заказ</a></p>
+  </div>
   {% endif %}
 
   {% else %}
-  <p>{{ t('cart.empty') }}</p>
-  <p><a class="btn btn-primary" href="/">Перейти в каталог</a></p>
+  <div class="panel cut mt-6 px-5 py-10">
+    <p class="font-heading text-2xl font-bold">Пусто</p>
+    <p class="mt-2 max-w-lg text-ink-2">
+      {{ t('cart.empty') }} В корзину можно добавить готовое изделие из каталога.
+    </p>
+    <p class="mt-5">
+      <a class="btn btn--primary" href="/">Перейти в каталог</a>
+    </p>
+  </div>
   {% endif %}
 </section>
 {% endblock %}

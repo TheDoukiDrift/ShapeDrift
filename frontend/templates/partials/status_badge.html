@@ -1,0 +1,3 @@
+{# Бейдж статуса заказа: всегда с текстовой подписью, не только цветом (§6.5).
+   Ожидает в контексте `status` и `status_labels`. #}
+<span class="status status--{{ status }}">{{ status_labels.get(status, status) }}</span>
