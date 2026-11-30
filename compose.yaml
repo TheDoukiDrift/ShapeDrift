@@ -1,0 +1,68 @@
+# Запуск ShapeDrift в Podman Compose — адаптация главы 6 методички под NixOS.
+#
+#   podman-compose up -d --build     поднять всё (web, db, pgadmin)
+#   podman-compose down              остановить и удалить контейнеры
+#
+# Ключ version: не указываем: Compose v2 его устарел, а podman-compose
+# на нём ругается предупреждением.
+#
+# Имена сервисов db и redis — это же имена хостов внутри сети Compose:
+# приложение обращается к базе по db:5432, а не по 127.0.0.1 (внутри
+# контейнера web 127.0.0.1 — это сам web).
+
+services:
+  web:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      # Внутри сети Compose база доступна по имени сервиса, а не по localhost.
+      DATABASE_URL: postgresql://postgres:123@db:5432/shapedrift
+      # Локальный запуск по HTTP: флаг Secure у cookie выключен.
+      COOKIE_SECURE: "false"
+      # Вне учебной машины SECRET_KEY задаётся в окружении: SECRET_KEY=... podman-compose up
+      SECRET_KEY: ${SECRET_KEY:-dev-secret}
+      # Панель администратора читает ADMIN_* только из окружения: .env в образ
+      # не копируется. Для проверки двухэтапного входа добавьте сюда
+      # (или в env_file) значения из .env.example:
+      #   ADMIN_LOGIN, ADMIN_PASSWORD, ADMIN_PHONE, ADMIN_SMS_DEMO_CODE
+    depends_on:
+      - db
+
+  db:
+    image: postgres:18
+    environment:
+      # Учебный пароль из методички; для чего-то кроме учебной машины — меняйте.
+      POSTGRES_PASSWORD: "123"
+      POSTGRES_DB: shapedrift
+    volumes:
+      # Данные базы переживают пересоздание контейнера: без тома они бы исчезли.
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d shapedrift"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  pgadmin:
+    image: dpage/pgadmin4
+    ports:
+      # 5050 на хосте: 5432 и 80 на хосте обычно заняты, а pgadmin слушает 80.
+      - "5050:80"
+    environment:
+      # Учебные учётные данные веб-интерфейса pgAdmin.
+      PGADMIN_DEFAULT_EMAIL: admin@example.com
+      PGADMIN_DEFAULT_PASSWORD: admin
+    depends_on:
+      - db
+
+  # Необязательный сервис из главы 5: поднимается только с профилем cache
+  #   podman-compose --profile cache up -d
+  # и включается в приложении непустым REDIS_URL=redis://redis:6379/0.
+  redis:
+    image: redis:8
+    profiles:
+      - cache
+
+volumes:
+  pgdata:
