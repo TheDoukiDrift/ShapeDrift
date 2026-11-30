@@ -9,7 +9,7 @@
 
 <article class="panel product" aria-labelledby="product-title">
   {% if product.photo %}
-  <img class="product-photo" src="{{ url_for('static', path='products/' ~ product.photo) }}"
+  <img class="product-photo" src="{{ url_for('static', path='uploads/' ~ product.photo) }}"
        alt="{{ product.name }}">
   {% endif %}
 
