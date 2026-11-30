@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+
+{% block title %}Вход администратора — ShapeDrift{% endblock %}
+
+{% block content %}
+<section class="panel" aria-labelledby="admin-login-title">
+  <h1 id="admin-login-title">Панель управления</h1>
+  <p>Первый шаг: логин и пароль. Затем на телефон придёт код подтверждения
+    (в учебной версии — значение из настроек).</p>
+
+  {% if error %}
+  <p role="alert" class="form-error">{{ error }}</p>
+  {% endif %}
+
+  <form method="post" action="/admin/login" aria-label="Вход администратора">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <p>
+      <label for="login">Логин</label>
+      <input id="login" name="login" type="text" value="{{ login }}"
+             autocomplete="username" required>
+    </p>
+
+    <p>
+      <label for="password">Пароль</label>
+      <input id="password" name="password" type="password"
+             autocomplete="current-password" required>
+    </p>
+
+    <p>
+      <button type="submit" class="btn btn-primary">Продолжить</button>
+    </p>
+  </form>
+
+  <p><a href="/">Вернуться в каталог</a></p>
+</section>
+{% endblock %}

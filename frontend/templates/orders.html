@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+
+{% block title %}Мои заказы — ShapeDrift{% endblock %}
+
+{% block content %}
+<section class="panel" aria-labelledby="orders-title">
+  <h1 id="orders-title">Мои заказы</h1>
+
+  {% if orders %}
+  <table class="table">
+    <caption class="visually-hidden">Список заказов</caption>
+    <thead>
+      <tr>
+        <th scope="col">Номер</th>
+        <th scope="col">Дата</th>
+        <th scope="col">Статус</th>
+        <th scope="col">Сумма</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for order in orders %}
+      <tr>
+        <th scope="row"><a href="/orders/{{ order.id }}">№{{ order.id }}</a></th>
+        <td>{{ order.created_at.strftime('%d.%m.%Y %H:%M') }}</td>
+        <td>{{ status_labels.get(order.status, order.status) }}</td>
+        <td>{{ order.total|money }} ₽</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>Заказов пока нет.</p>
+  <p><a class="btn btn-primary" href="/">Перейти в каталог</a></p>
+  {% endif %}
+</section>
+{% endblock %}

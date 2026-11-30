@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+
+{% block title %}{{ t('catalog.title') }} — ShapeDrift{% endblock %}
+
+{% block content %}
+<section class="panel" aria-labelledby="catalog-title">
+  <p class="eyebrow">3D-печать · Рига</p>
+  <h1 id="catalog-title">{{ t('catalog.title') }}</h1>
+  <p>Мастерская 3D-печати: готовые изделия и печать по вашим моделям.</p>
+
+  <form class="filters" method="get" action="/" role="search" aria-label="Поиск и фильтры каталога">
+    <p>
+      <label for="q">{{ t('catalog.search') }}</label>
+      <input id="q" name="q" type="search" value="{{ q }}" autocomplete="off">
+    </p>
+    <p>
+      <label for="category">Категория</label>
+      <select id="category" name="category">
+        <option value="">Все категории</option>
+        {% for item in filters.categories %}
+        <option value="{{ item }}"{% if item == category %} selected{% endif %}>{{ item }}</option>
+        {% endfor %}
+      </select>
+    </p>
+    <p>
+      <label for="material">Материал</label>
+      <select id="material" name="material">
+        <option value="">Все материалы</option>
+        {% for item in filters.materials %}
+        <option value="{{ item }}"{% if item == material %} selected{% endif %}>{{ item }}</option>
+        {% endfor %}
+      </select>
+    </p>
+    <p>
+      <button type="submit" class="btn btn-primary">Показать</button>
+      <a class="btn btn-ghost" href="/">Сбросить</a>
+    </p>
+  </form>
+
+  {% if db_error %}
+  <p role="alert">Каталог временно недоступен: нет связи с базой данных.</p>
+  {% else %}
+  <p class="results-count">{{ t('catalog.results_count', count=count) }}</p>
+
+  {% if products %}
+  <ul class="cards">
+    {% for product in products %}
+    <li class="card">
+      {% if product.photo %}
+      <img class="card-photo" src="{{ url_for('static', path='products/' ~ product.photo) }}"
+           alt="{{ product.name }}" loading="lazy">
+      {% endif %}
+      <h2 class="card-title">
+        <a href="/products/{{ product.id }}">{{ product.name }}</a>
+      </h2>
+      <p class="card-meta">
+        {{ product.category }}{% if product.brand %} · {{ product.brand }}{% endif %}
+      </p>
+      <p class="card-price">
+        {% if product.price_min == product.price_max %}
+        {{ product.price_min|money }} ₽
+        {% else %}
+        от {{ product.price_min|money }} ₽
+        {% endif %}
+      </p>
+      <p class="card-sku">SKU {{ product.sku }}</p>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p>{{ t('catalog.empty') }}</p>
+  {% endif %}
+  {% endif %}
+</section>
+{% endblock %}

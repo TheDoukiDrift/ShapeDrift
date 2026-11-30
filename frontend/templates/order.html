@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+
+{% block title %}Заказ №{{ order.id }} — ShapeDrift{% endblock %}
+
+{% block content %}
+<nav aria-label="Хлебные крошки">
+  <p><a href="/orders">Мои заказы</a> / Заказ №{{ order.id }}</p>
+</nav>
+
+<section class="panel" aria-labelledby="order-title">
+  <h1 id="order-title">Заказ №{{ order.id }}</h1>
+  <p>
+    Статус: <strong>{{ status_labels.get(order.status, order.status) }}</strong><br>
+    Оформлен: {{ order.created_at.strftime('%d.%m.%Y %H:%M') }}
+  </p>
+  <p>
+    Получатель: {{ order.recipient_name }}<br>
+    Адрес: {{ order.address }}
+  </p>
+
+  {% if items %}
+  <table class="table">
+    <caption class="visually-hidden">Позиции заказа</caption>
+    <thead>
+      <tr>
+        <th scope="col">Товар</th>
+        <th scope="col">Вариант</th>
+        <th scope="col">Цена</th>
+        <th scope="col">Кол-во</th>
+        <th scope="col">Сумма</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for item in items %}
+      <tr>
+        <th scope="row">{{ item.product_name }}</th>
+        <td>{{ item.variant_label }}</td>
+        <td>{{ item.price|money }} ₽</td>
+        <td>{{ item.qty }}</td>
+        <td>{{ (item.price * item.qty)|money }} ₽</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr>
+        <th scope="row" colspan="4">Итого</th>
+        <td><strong>{{ order.total|money }} ₽</strong></td>
+      </tr>
+    </tfoot>
+  </table>
+  {% else %}
+  <p>В заказе нет позиций.</p>
+  {% endif %}
+</section>
+{% endblock %}

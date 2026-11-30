@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+
+{% block title %}Панель управления — ShapeDrift{% endblock %}
+
+{% block content %}
+<section class="panel" aria-labelledby="admin-title">
+  <h1 id="admin-title">Панель управления</h1>
+  <p>Вход выполнен. Разделы управления подключаются на следующих этапах.</p>
+
+  <nav aria-label="Разделы панели управления">
+    <ul class="admin-nav">
+      <li><a class="btn" href="/admin/products">Товары</a></li>
+      <li><a class="btn" href="/admin/orders">Заказы</a></li>
+    </ul>
+  </nav>
+
+  <p><a href="/">Открыть витрину магазина</a></p>
+</section>
+{% endblock %}

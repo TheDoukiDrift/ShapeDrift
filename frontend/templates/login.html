@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+
+{% block title %}Вход — ShapeDrift{% endblock %}
+
+{% block content %}
+<section class="panel" aria-labelledby="login-title">
+  <h1 id="login-title">Вход в аккаунт</h1>
+  <p>Введите телефон и код подтверждения. В учебной версии SMS не отправляется:
+    действует код <strong>{{ demo_code|default('123456') }}</strong>.</p>
+
+  {% if error %}
+  <p role="alert" class="form-error">{{ error }}</p>
+  {% endif %}
+
+  <form method="post" action="/login" aria-label="Вход по телефону">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <p>
+      <label for="phone">Телефон</label>
+      <input id="phone" name="phone" type="tel" value="{{ phone }}"
+             placeholder="+7 900 000-00-00" autocomplete="tel" required>
+    </p>
+
+    <p>
+      <label for="code">Код подтверждения</label>
+      <input id="code" name="code" type="text" inputmode="numeric"
+             pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required>
+    </p>
+
+    <p>
+      <button type="submit" class="btn btn-primary">Войти</button>
+    </p>
+  </form>
+
+  <p><a href="/">Вернуться в каталог</a> · <a href="/admin/login">Вход для администратора</a></p>
+</section>
+{% endblock %}
