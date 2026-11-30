@@ -8,3 +8,5 @@ itsdangerous>=2.2
 pillow>=11.0
 httpx>=0.28
 pytest>=8.3
+trimesh>=5.2
+numpy-stl>=4.1
