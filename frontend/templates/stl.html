@@ -1,0 +1,233 @@
+{% extends "base.html" %}
+
+{% block title %}Печать по STL — ShapeDrift{% endblock %}
+
+{% block content %}
+<section class="wrap pt-8 md:pt-12" aria-labelledby="stl-title">
+  <p class="eyebrow">Печать по STL · этаж 1</p>
+  <h1 id="stl-title" class="mt-2">Печать по STL</h1>
+  <p class="mt-2 max-w-prose text-ink-2">
+    Загрузите модель, выберите материал и параметры печати — сервер оценит вес,
+    время и стоимость. Файл никуда не сохраняется: это предварительная смета.
+  </p>
+
+  {# Честная подпись: расчёт без слайсинга, итог подтверждается при приёме заказа. #}
+  <div class="panel mt-5 px-4 py-3" role="note">
+    <p class="text-sm">
+      <strong>Расчёт предварительный:</strong> вес и время оценены по геометрии
+      модели без реального слайсинга; итог подтверждаем при приёме заказа.
+    </p>
+  </div>
+
+  <form id="stl-form" class="panel mt-6 grid gap-5 p-4 md:grid-cols-2 md:p-6"
+        method="post" action="/stl/estimate" enctype="multipart/form-data"
+        aria-labelledby="stl-form-title">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <div class="md:col-span-2">
+      <h2 id="stl-form-title" class="font-heading text-xl font-bold">Модель и параметры</h2>
+      <p class="mt-1 text-sm text-ink-2">
+        Принимается STL до {{ max_upload_mb }} МиБ. Поверхность должна быть замкнутой,
+        а габариты — влезать в стол 200 × 200 × 200 мм.
+      </p>
+    </div>
+
+    <div class="md:col-span-2">
+      <label class="label" for="file">STL-файл</label>
+      <input class="field" id="file" name="file" type="file"
+             accept=".stl,model/stl,application/sla" required>
+      <span class="hint">Бинарный или ASCII STL, до {{ max_upload_mb }} МиБ.</span>
+    </div>
+
+    <p>
+      <label class="label" for="material">Материал</label>
+      <select class="field" id="material" name="material">
+        {% for m in materials %}
+        <option value="{{ m.code }}"{% if m.code == default_material %} selected{% endif %}>{{ m.label }}</option>
+        {% endfor %}
+      </select>
+      <span class="hint">Тарифы и плотности — из настроек мастерской, не из браузера.</span>
+    </p>
+
+    <p>
+      <label class="label" for="layer_height">Высота слоя, мм</label>
+      <input class="field" id="layer_height" name="layer_height" type="number"
+             value="{{ layer_height }}" min="0.08" max="0.4" step="0.05" required>
+      <span class="hint">Меньше слой — глаже поверхность и дольше печать.</span>
+    </p>
+
+    <p>
+      <label class="label" for="infill">Заполнение</label>
+      <input class="field" id="infill" name="infill" type="number"
+             value="{{ infill }}" min="0.05" max="1" step="0.05" required>
+      <span class="hint">Доля от 0,05 до 1: {{ infill }} — это 15 %.</span>
+    </p>
+
+    <p class="flex flex-wrap items-end gap-2 md:col-span-2">
+      <button type="submit" class="btn btn--primary">Рассчитать печать</button>
+      <span id="stl-status" class="text-sm text-ink-2" aria-live="polite"></span>
+    </p>
+  </form>
+
+  {# Итог: до ответа — прочерк и подпись, не «0 ₽» (§6.6.1). #}
+  <div id="stl-result" class="panel mt-6 p-4 md:p-6" aria-live="polite">
+    <p class="eyebrow">Предварительная смета</p>
+    <p class="mt-2">
+      <span class="price-tag price-tag--lg" id="stl-price">—</span>
+    </p>
+    <p class="mt-2 text-sm text-ink-2" id="stl-caption">Загрузите модель, чтобы увидеть оценку.</p>
+    <div id="stl-details" class="mt-4 hidden text-sm"></div>
+    <div id="stl-error" class="form-error mt-4 hidden" role="alert"></div>
+  </div>
+
+  <div class="panel mt-6 p-4 md:p-6">
+    <h2 class="font-heading text-xl font-bold">Тарифы материалов</h2>
+    <p class="mt-1 text-sm text-ink-2">
+      Цена = вес (г) × тариф материала (₽/г) + время печати (ч) × стоимость машинного часа (₽/ч){% if machine_hour is not none %}; машинный час — {{ '%g'|format(machine_hour) }} ₽/ч{% endif %}.
+    </p>
+    <div class="mt-4 overflow-x-auto">
+      <table class="table">
+        <caption class="sr-only">Материалы, плотность и тарифы</caption>
+        <thead>
+          <tr>
+            <th scope="col">Код</th>
+            <th scope="col">Материал</th>
+            <th scope="col">Плотность, г/см³</th>
+            <th scope="col">Тариф, ₽/г</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for m in materials %}
+          <tr>
+            <th scope="row" class="font-mono font-normal">{{ m.code }}</th>
+            <td>{{ m.label }}</td>
+            <td class="tabular-nums">{{ '%g'|format(m.density) if m.density is not none else '—' }}</td>
+            <td class="tabular-nums">{{ '%g'|format(m.rate) if m.rate is not none else '—' }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    var form = document.getElementById('stl-form');
+    if (!form) return;
+
+    var priceEl = document.getElementById('stl-price');
+    var captionEl = document.getElementById('stl-caption');
+    var detailsEl = document.getElementById('stl-details');
+    var errorEl = document.getElementById('stl-error');
+    var statusEl = document.getElementById('stl-status');
+    var submitBtn = form.querySelector('button[type="submit"]');
+
+    var PLACEHOLDER = 'Загрузите модель, чтобы увидеть оценку.';
+
+    function num(value, digits) {
+      if (typeof value !== 'number' || !isFinite(value)) return '—';
+      return value.toLocaleString('ru-RU', {
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits
+      });
+    }
+
+    function showPlaceholder() {
+      priceEl.textContent = '—';
+      captionEl.textContent = PLACEHOLDER;
+      detailsEl.textContent = '';
+      detailsEl.classList.add('hidden');
+      errorEl.textContent = '';
+      errorEl.classList.add('hidden');
+      statusEl.textContent = '';
+    }
+
+    function addRow(label, value) {
+      var row = document.createElement('p');
+      row.className = 'mt-1';
+      var name = document.createElement('span');
+      name.className = 'text-ink-2';
+      name.textContent = label + ': ';
+      row.appendChild(name);
+      row.appendChild(document.createTextNode(value));
+      detailsEl.appendChild(row);
+    }
+
+    function showResult(data) {
+      errorEl.textContent = '';
+      errorEl.classList.add('hidden');
+
+      priceEl.textContent = num(data.price_rub, 0) + ' ₽';
+      captionEl.textContent =
+        'Оценка по геометрии модели. Итог подтверждаем при приёме заказа.';
+
+      detailsEl.textContent = '';
+      addRow('Вес', num(data.weight_g, 1) + ' г');
+      addRow('Время печати', num(data.time_min, 0) + ' мин');
+
+      var dims = data.dimensions_mm;
+      if (dims && typeof dims === 'object') {
+        var values = Array.isArray(dims) ? dims : [dims.x, dims.y, dims.z];
+        addRow('Габариты', values.map(function (v) { return num(v, 1); }).join(' × ') + ' мм');
+      }
+
+      if (typeof data.volume_cm3 === 'number') {
+        addRow('Объём', num(data.volume_cm3, 1) + ' см³');
+      }
+
+      var warnings = Array.isArray(data.warnings) ? data.warnings : [];
+      warnings.forEach(function (text) {
+        addRow('Замечание', String(text));
+      });
+
+      detailsEl.classList.remove('hidden');
+    }
+
+    function showError(message) {
+      priceEl.textContent = '—';
+      captionEl.textContent = 'Модель не рассчитана.';
+      detailsEl.textContent = '';
+      detailsEl.classList.add('hidden');
+      errorEl.textContent = message;
+      errorEl.classList.remove('hidden');
+    }
+
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+
+      if (submitBtn) submitBtn.disabled = true;
+      statusEl.textContent = 'Считаем модель…';
+
+      fetch(form.action, {
+        method: 'POST',
+        body: new FormData(form),
+        headers: { 'Accept': 'application/json' }
+      })
+        .then(function (response) {
+          return response.json().then(function (data) {
+            return { ok: response.ok, data: data };
+          });
+        })
+        .then(function (result) {
+          if (result.data && result.data.ok) {
+            showResult(result.data);
+          } else {
+            showError((result.data && result.data.error) || 'Не удалось рассчитать модель.');
+          }
+        })
+        .catch(function () {
+          showError('Сервис расчёта недоступен. Попробуйте ещё раз.');
+        })
+        .finally(function () {
+          if (submitBtn) submitBtn.disabled = false;
+          statusEl.textContent = '';
+        });
+    });
+
+    form.addEventListener('reset', showPlaceholder);
+  })();
+</script>
+{% endblock %}

@@ -1512,6 +1512,125 @@ def set_language(
     return response
 
 
+# --- Печать по STL ----------------------------------------------------------
+#
+# Расчёт живёт в backend.stl_calc (trimesh + numpy-stl). Импорт отложен: тяжёлые
+# библиотеки разбора меша нужны только этой странице, поэтому остальные
+# маршруты не зависят от них при старте приложения. Предел загрузки
+# (MAX_UPLOAD_BYTES) тоже берётся из модуля, чтобы страница и сервер не
+# расходились в ограничении.
+
+# Значения формы по умолчанию (совпадают с контрактом estimate_print).
+STL_DEFAULT_LAYER = 0.2
+STL_DEFAULT_INFILL = 0.15
+
+
+def _stl_calc():
+    """Ленивый импорт расчётного модуля STL."""
+    from backend import stl_calc
+
+    return stl_calc
+
+
+def _material_rows(materials: dict) -> list[dict]:
+    """Привести MATERIALS к строкам таблицы тарифов для шаблона.
+
+    Расчётный модуль хранит материалы словарём «код → плотность и тариф за
+    грамм»; страница показывает те же числа, что использует estimate_print.
+    """
+    return [
+        {
+            "code": code,
+            "label": spec.get("label") or code,
+            "density": spec.get("density_g_cm3"),
+            "rate": spec.get("rate_rub_g"),
+        }
+        for code, spec in materials.items()
+    ]
+
+
+@app.get("/stl", name="stl_page")
+def stl_page(request: Request):
+    """Страница загрузки STL и предварительной оценки печати.
+
+    Гостю сеанс не нужен для чтения, но нужен для отправки формы: _render
+    создаёт пустой payload, кладёт в него ``_csrf`` и записывает cookie,
+    поэтому токен на странице совпадает с тем, что проверяет POST.
+    """
+    stl_calc = _stl_calc()
+    materials = stl_calc.MATERIALS
+    return _render(
+        request,
+        "stl.html",
+        {
+            "materials": _material_rows(materials),
+            "default_material": "PLA" if "PLA" in materials else next(iter(materials), ""),
+            "layer_height": STL_DEFAULT_LAYER,
+            "infill": STL_DEFAULT_INFILL,
+            "machine_hour": stl_calc.MACHINE_HOUR_RATE_RUB,
+            "max_upload_mb": stl_calc.MAX_UPLOAD_BYTES // (1024 * 1024),
+        },
+    )
+
+
+@app.post("/stl/estimate", name="stl_estimate")
+async def stl_estimate(
+    file: UploadFile = File(...),
+    material: str = Form("PLA"),
+    layer_height: str = Form("0.2"),
+    infill: str = Form("0.15"),
+    _: None = Depends(security.require_csrf),
+):
+    """Оценить вес, время и цену печати по загруженному STL.
+
+    Ничего не сохраняется: это предварительная смета, заказ оформляется
+    отдельным шагом после согласования. Успех — JSON результата (200),
+    ошибка ввода или геометрии — тот же JSON с ``ok: false`` и 400.
+    """
+    stl_calc = _stl_calc()
+
+    # Коды материалов сравниваются без учёта регистра, в ответе используется
+    # написание расчётного модуля.
+    codes = {code.upper(): code for code in stl_calc.MATERIALS}
+    code = codes.get((material or "").strip().upper())
+    if code is None:
+        return JSONResponse(
+            {"ok": False, "error": f"Неизвестный материал: {material}"},
+            status_code=400,
+        )
+
+    try:
+        layer = float((layer_height or "").strip().replace(",", "."))
+        fill = float((infill or "").strip().replace(",", "."))
+    except ValueError:
+        return JSONResponse(
+            {"ok": False, "error": "Высота слоя и заполнение должны быть числами"},
+            status_code=400,
+        )
+
+    # Читаем на байт больше предела: так превышение видно без загрузки
+    # всего файла в память.
+    limit = stl_calc.MAX_UPLOAD_BYTES
+    data = await file.read(limit + 1)
+    if not data:
+        return JSONResponse(
+            {"ok": False, "error": "Файл пуст"}, status_code=400
+        )
+    if len(data) > limit:
+        return JSONResponse(
+            {
+                "ok": False,
+                "error": f"Файл больше {limit // (1024 * 1024)} МиБ",
+            },
+            status_code=400,
+        )
+
+    result = stl_calc.estimate_print(
+        data, material=code, layer_height=layer, infill=fill
+    )
+    return JSONResponse(result, status_code=200 if result.get("ok") else 400)
+
+
 # --- Документы магазина (глава 8 методички) --------------------------------
 #
 # Страницы только читаются: GET без CSRF. Тексты живут в шаблонах, а названия
