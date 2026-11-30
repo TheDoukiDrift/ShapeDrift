@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+
+{% block title %}{{ t('legal.delivery') }} — ShapeDrift{% endblock %}
+
+{% block content %}
+<section class="wrap pt-8 md:pt-12" aria-labelledby="legal-title">
+  <p class="eyebrow">Документы · ShapeDrift</p>
+  <h1 id="legal-title" class="mt-2">{{ t('legal.delivery') }}</h1>
+  <p class="mt-3 max-w-prose text-sm text-ink-2">{{ t('legal.demo_notice') }}</p>
+
+  <article class="panel cut mt-6 max-w-prose p-5 md:p-6">
+    <p class="font-mono text-[11px] uppercase tracking-[0.08em] text-steel-text">{{ t('legal.updated', date='30.11.2026') }}</p>
+
+    <h2 class="mt-5">Куда доставляем</h2>
+    <p class="mt-2">Доставка по Латвии и в страны Европейского союза. За пределы ЕС заказы в учебной версии не отправляются.</p>
+
+    <h2 class="mt-5">Сроки</h2>
+    <ul class="mt-3 grid gap-2 text-sm">
+      <li class="flex gap-2"><span class="text-clay-text" aria-hidden="true">—</span><span><strong>Латвия, Рига:</strong> самовывоз из мастерской или курьер — 1–2 рабочих дня после изготовления.</span></li>
+      <li class="flex gap-2"><span class="text-clay-text" aria-hidden="true">—</span><span><strong>Остальная Латвия:</strong> почта или курьер — 2–3 рабочих дня.</span></li>
+      <li class="flex gap-2"><span class="text-clay-text" aria-hidden="true">—</span><span><strong>ЕС:</strong> почта или курьер — 3–7 рабочих дней.</span></li>
+    </ul>
+    <p class="mt-2">К сроку доставки добавляется изготовление: 2–4 рабочих дня для печати по STL и 1–2 рабочих дня для готовых изделий со склада.</p>
+
+    <h2 class="mt-5">Стоимость</h2>
+    <p class="mt-2">Стоимость доставки рассчитывается при оформлении заказа и зависит от региона и веса посылки. В учебной версии доставка демонстрационная и не тарифицируется: реальные платежи не проводятся.</p>
+
+    <h2 class="mt-5">Упаковка и отслеживание</h2>
+    <p class="mt-2">Хрупкие изделия упаковываются с защитным слоем; мелкие детали — в отдельный пакет. После передачи посылки в службу доставки номер отслеживания отображается в заказе в кабинете.</p>
+
+    <h2 class="mt-5">Самовывоз</h2>
+    <p class="mt-2">Забрать заказ можно в мастерской по адресу из раздела «Сведения о продавце». Адрес и часы работы в этом проекте демонстрационные.</p>
+  </article>
+
+  <p class="mt-6"><a class="btn btn--ghost" href="/">{{ t('legal.back_to_catalog') }}</a></p>
+</section>
+{% endblock %}

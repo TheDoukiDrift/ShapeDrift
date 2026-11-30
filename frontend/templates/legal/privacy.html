@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+
+{% block title %}{{ t('legal.privacy') }} — ShapeDrift{% endblock %}
+
+{% block content %}
+<section class="wrap pt-8 md:pt-12" aria-labelledby="legal-title">
+  <p class="eyebrow">Документы · ShapeDrift</p>
+  <h1 id="legal-title" class="mt-2">{{ t('legal.privacy') }}</h1>
+  <p class="mt-3 max-w-prose text-sm text-ink-2">{{ t('legal.demo_notice') }}</p>
+
+  <article class="panel cut mt-6 max-w-prose p-5 md:p-6">
+    <p class="font-mono text-[11px] uppercase tracking-[0.08em] text-steel-text">{{ t('legal.updated', date='30.11.2026') }}</p>
+
+    <h2 class="mt-5">Какие данные мы обрабатываем</h2>
+    <ul class="mt-3 grid gap-2 text-sm">
+      <li class="flex gap-2"><span class="text-clay-text" aria-hidden="true">—</span><span><strong>Телефон</strong> — используется как логин для входа по коду подтверждения.</span></li>
+      <li class="flex gap-2"><span class="text-clay-text" aria-hidden="true">—</span><span><strong>Имя получателя</strong> — для оформления и доставки заказа.</span></li>
+      <li class="flex gap-2"><span class="text-clay-text" aria-hidden="true">—</span><span><strong>Адрес доставки</strong> — чтобы отправить заказ.</span></li>
+      <li class="flex gap-2"><span class="text-clay-text" aria-hidden="true">—</span><span><strong>История заказов и баллы</strong> — для кабинета, статусов и начислений.</span></li>
+      <li class="flex gap-2"><span class="text-clay-text" aria-hidden="true">—</span><span><strong>Содержимое корзины</strong> — чтобы сохранить выбор между визитами.</span></li>
+    </ul>
+
+    <h2 class="mt-5">Зачем</h2>
+    <p class="mt-2">Данные нужны, чтобы войти в кабинет, оформить и доставить заказ, показать его статус и начислить баллы. Мы не используем их для рекламы и не передаём третьим лицам.</p>
+
+    <h2 class="mt-5">Правовое основание</h2>
+    <p class="mt-2">Обработка основана на вашем согласии и на исполнении договора купли-продажи. Отправляя телефон на странице входа, вы соглашаетесь на обработку данных в описанном объёме.</p>
+
+    <h2 class="mt-5">Хранение и защита</h2>
+    <p class="mt-2">Данные хранятся в базе PostgreSQL проекта. Доступ к ним есть только у администратора панели. Cookie сеанса и гостевой корзины подписаны секретным ключом, помечены HttpOnly и SameSite=Lax; при HTTPS добавляется флаг Secure.</p>
+
+    <h2 class="mt-5">Ваши права</h2>
+    <p class="mt-2">Вы можете запросить доступ к своим данным, их исправление или удаление, а также отозвать согласие. Для этого напишите администратору через кабинет или контакт на странице «Сведения о продавце». Запросы обрабатываются в разумный срок.</p>
+
+    <h2 class="mt-5">Учебный проект</h2>
+    <p class="mt-2">ShapeDrift — демонстрационный проект. Не вводите настоящие персональные данные: всё, что вы сохраните, используется только для работы учебного примера.</p>
+  </article>
+
+  <p class="mt-6"><a class="btn btn--ghost" href="/">{{ t('legal.back_to_catalog') }}</a></p>
+</section>
+{% endblock %}

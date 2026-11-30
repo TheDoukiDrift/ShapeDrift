@@ -112,12 +112,28 @@
         </p>
       </div>
       <nav hx-boost="true" aria-label="Навигация в подвале">
-        <ul class="grid gap-2 text-sm sm:grid-cols-2 sm:gap-x-10">
-          <li><a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/">Каталог</a></li>
-          <li><a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/cart">Корзина</a></li>
-          <li><a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/orders">Мои заказы</a></li>
-          <li><a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/admin/login">Панель управления</a></li>
-        </ul>
+        <div class="grid gap-8 sm:grid-cols-2">
+          <div>
+            <p class="eyebrow text-[#E3E4DE]/70">Магазин</p>
+            <ul class="mt-3 grid gap-2 text-sm">
+              <li><a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/">{{ t('nav.catalog') }}</a></li>
+              <li><a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/cart">{{ t('nav.cart') }}</a></li>
+              <li><a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/orders">{{ t('nav.orders') }}</a></li>
+              <li><a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/admin/login">{{ t('nav.admin') }}</a></li>
+            </ul>
+          </div>
+          <div>
+            <p class="eyebrow text-[#E3E4DE]/70">{{ t('legal.heading') }}</p>
+            <ul class="mt-3 grid gap-2 text-sm">
+              <li><a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/legal/terms">{{ t('legal.terms') }}</a></li>
+              <li><a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/legal/seller">{{ t('legal.seller') }}</a></li>
+              <li><a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/legal/delivery">{{ t('legal.delivery') }}</a></li>
+              <li><a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/legal/returns">{{ t('legal.returns') }}</a></li>
+              <li><a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/legal/privacy">{{ t('legal.privacy') }}</a></li>
+              <li><a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/legal/cookies">{{ t('legal.cookies') }}</a></li>
+            </ul>
+          </div>
+        </div>
       </nav>
     </div>
     <div class="border-t border-border">

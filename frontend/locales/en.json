@@ -14,5 +14,15 @@
   "cart.title": "Cart",
   "cart.empty": "Your cart is empty",
   "common.language": "Language",
+  "legal.heading": "Documents",
+  "legal.terms": "Order terms",
+  "legal.seller": "Seller information",
+  "legal.delivery": "Delivery",
+  "legal.returns": "Returns",
+  "legal.privacy": "Personal data",
+  "legal.cookies": "Cookies",
+  "legal.back_to_catalog": "Back to catalog",
+  "legal.updated": "Updated: {date}",
+  "legal.demo_notice": "Training project: this information is demonstrative, is not a public offer, and no real registration details are published.",
   "footer.rights": "Training project. All rights reserved."
 }

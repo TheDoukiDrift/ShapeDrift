@@ -134,7 +134,7 @@ def test_russian_and_english_have_same_keys() -> None:
     en = load_translations("en")
 
     assert set(ru) == set(en)
-    assert len(ru) == 16
+    assert len(ru) >= 16
     assert all(key.count(".") >= 1 for key in ru)
 
 

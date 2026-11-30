@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+
+{% block title %}{{ t('legal.cookies') }} — ShapeDrift{% endblock %}
+
+{% block content %}
+<section class="wrap pt-8 md:pt-12" aria-labelledby="legal-title">
+  <p class="eyebrow">Документы · ShapeDrift</p>
+  <h1 id="legal-title" class="mt-2">{{ t('legal.cookies') }}</h1>
+  <p class="mt-3 max-w-prose text-sm text-ink-2">{{ t('legal.demo_notice') }}</p>
+
+  <div class="panel mt-6 overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="table">
+        <caption class="sr-only">Файлы cookie проекта, их назначение и срок хранения</caption>
+        <thead>
+          <tr>
+            <th scope="col">Имя</th>
+            <th scope="col">Назначение</th>
+            <th scope="col">Срок</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row" class="font-normal"><code class="font-mono text-xs">session</code></th>
+            <td>Вход покупателя, CSRF-токен форм и связь с гостевой корзиной. Подписана, HttpOnly, SameSite=Lax.</td>
+            <td class="whitespace-nowrap font-mono text-xs text-ink-2">до 8 часов</td>
+          </tr>
+          <tr>
+            <th scope="row" class="font-normal"><code class="font-mono text-xs">guest_cart</code></th>
+            <td>Идентификатор корзины без входа: позволяет сохранить выбранные товары между запросами. Подписана, HttpOnly.</td>
+            <td class="whitespace-nowrap font-mono text-xs text-ink-2">8 часов</td>
+          </tr>
+          <tr>
+            <th scope="row" class="font-normal"><code class="font-mono text-xs">language</code></th>
+            <td>Явно выбранный язык интерфейса (RU или EN). Имеет приоритет над заголовком Accept-Language. HttpOnly.</td>
+            <td class="whitespace-nowrap font-mono text-xs text-ink-2">365 дней</td>
+          </tr>
+          <tr>
+            <th scope="row" class="font-normal"><code class="font-mono text-xs">shapedrift-theme</code></th>
+            <td>Выбор темы оформления (светлая, тёмная, системная). Это запись в localStorage, а не cookie: на сервер не отправляется.</td>
+            <td class="whitespace-nowrap font-mono text-xs text-ink-2">до очистки данных</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <article class="panel cut mt-6 max-w-prose p-5 md:p-6">
+    <p class="font-mono text-[11px] uppercase tracking-[0.08em] text-steel-text">{{ t('legal.updated', date='30.11.2026') }}</p>
+
+    <h2 class="mt-5">Аналитика и реклама</h2>
+    <p class="mt-2">Проект не подключает счётчики аналитики, пиксели и рекламные cookie. Все перечисленные записи нужны только для работы магазина.</p>
+
+    <h2 class="mt-5">Как удалить</h2>
+    <p class="mt-2">Cookie и данные сайта удаляются в настройках браузера: раздел «Конфиденциальность» → «Файлы cookie и данные сайтов» → удалить записи для адреса магазина. После удаления сеанс завершится, корзина гостя и выбор языка сбросятся.</p>
+
+    <h2 class="mt-5">Зачем нужны cookie</h2>
+    <p class="mt-2">HTTP не хранит состояние между запросами. Подписанная cookie сеанса сообщает серверу, кто вы, и защищает формы от подделки запросов; cookie гостевой корзины сохраняет товары до входа; cookie языка запоминает ручной выбор. Тема хранится в localStorage, потому что нужна только браузеру и не должна уходить на сервер.</p>
+
+    <h2 class="mt-5">Учебный проект</h2>
+    <p class="mt-2">Набор cookie описан для демонстрации. Реальные персональные данные вводить не нужно.</p>
+  </article>
+
+  <p class="mt-6"><a class="btn btn--ghost" href="/">{{ t('legal.back_to_catalog') }}</a></p>
+</section>
+{% endblock %}

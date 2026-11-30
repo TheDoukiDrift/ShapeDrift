@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+
+{% block title %}{{ t('legal.returns') }} — ShapeDrift{% endblock %}
+
+{% block content %}
+<section class="wrap pt-8 md:pt-12" aria-labelledby="legal-title">
+  <p class="eyebrow">Документы · ShapeDrift</p>
+  <h1 id="legal-title" class="mt-2">{{ t('legal.returns') }}</h1>
+  <p class="mt-3 max-w-prose text-sm text-ink-2">{{ t('legal.demo_notice') }}</p>
+
+  <article class="panel cut mt-6 max-w-prose p-5 md:p-6">
+    <p class="font-mono text-[11px] uppercase tracking-[0.08em] text-steel-text">{{ t('legal.updated', date='30.11.2026') }}</p>
+
+    <h2 class="mt-5">Готовые изделия</h2>
+    <p class="mt-2">Готовое изделие со склада можно вернуть в течение 14 дней с момента получения, если оно не использовалось, сохранило товарный вид и упаковку. Возврат средств — тем же способом, которым была произведена оплата, в течение 14 дней после получения возврата.</p>
+
+    <h2 class="mt-5">Печать по индивидуальному заказу</h2>
+    <p class="mt-2">Изделия, напечатанные по вашему STL-файлу или индивидуальным параметрам, относятся к товарам, изготовленным по заданию покупателя. После начала печати такой заказ возврату и обмену не подлежит, кроме случаев производственного брака или несоответствия согласованным материалу, цвету и размерам.</p>
+    <p class="mt-2">До запуска печати заказ можно отменить: свяжитесь с мастерской, и мы остановим изготовление.</p>
+
+    <h2 class="mt-5">Брак и несоответствие</h2>
+    <p class="mt-2">Если изделие пришло с дефектом или не совпадает с заказом, сообщите об этом в течение 14 дней с момента получения и приложите фотографии. Мы заменим изделие или вернём деньги — по вашему выбору.</p>
+
+    <h2 class="mt-5">Как оформить возврат</h2>
+    <ul class="mt-3 grid gap-2 text-sm">
+      <li class="flex gap-2"><span class="text-clay-text" aria-hidden="true">—</span><span>Откройте заказ в разделе «Мои заказы» и укажите причину возврата.</span></li>
+      <li class="flex gap-2"><span class="text-clay-text" aria-hidden="true">—</span><span>Дождитесь подтверждения и инструкции по отправке или передаче изделия.</span></li>
+      <li class="flex gap-2"><span class="text-clay-text" aria-hidden="true">—</span><span>Передайте изделие в мастерскую или отправьте посылку по указанному адресу.</span></li>
+    </ul>
+
+    <h2 class="mt-5">Учебный проект</h2>
+    <p class="mt-2">Порядок возврата описан для демонстрации. Реальные платежи и отправки в проекте не выполняются, а контактные данные вымышлены.</p>
+  </article>
+
+  <p class="mt-6"><a class="btn btn--ghost" href="/">{{ t('legal.back_to_catalog') }}</a></p>
+</section>
+{% endblock %}

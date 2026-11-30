@@ -1344,6 +1344,49 @@ def set_language(
     return response
 
 
+# --- Документы магазина (глава 8 методички) --------------------------------
+#
+# Страницы только читаются: GET без CSRF. Тексты живут в шаблонах, а названия
+# разделов и служебные подписи — в словарях (ключи legal.*), чтобы ссылки в
+# подвале переводились вместе с остальным интерфейсом.
+
+
+@app.get("/legal/terms", name="legal_terms")
+def legal_terms(request: Request):
+    """Условия заказа: изготовление, оплата, сроки и баллы."""
+    return _render(request, "legal/terms.html")
+
+
+@app.get("/legal/seller", name="legal_seller")
+def legal_seller(request: Request):
+    """Сведения о продавце: демонстрационные данные учебного проекта."""
+    return _render(request, "legal/seller.html")
+
+
+@app.get("/legal/delivery", name="legal_delivery")
+def legal_delivery(request: Request):
+    """Доставка по Латвии и ЕС, сроки и упаковка."""
+    return _render(request, "legal/delivery.html")
+
+
+@app.get("/legal/returns", name="legal_returns")
+def legal_returns(request: Request):
+    """Возврат готовых изделий и изделий, напечатанных по индивидуальному заказу."""
+    return _render(request, "legal/returns.html")
+
+
+@app.get("/legal/privacy", name="legal_privacy")
+def legal_privacy(request: Request):
+    """Обработка персональных данных: телефон как логин, заказы и адрес."""
+    return _render(request, "legal/privacy.html")
+
+
+@app.get("/legal/cookies", name="legal_cookies")
+def legal_cookies(request: Request):
+    """Файлы cookie проекта, их назначение и сроки хранения."""
+    return _render(request, "legal/cookies.html")
+
+
 # --- Служебные маршруты -----------------------------------------------------
 
 
@@ -1378,6 +1421,9 @@ def health():
 async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     """404 — HTML-страница с понятным текстом, остальные HTTP-ошибки — JSON."""
     if exc.status_code == 404:
+        # Подвал наследуется от base.html и вызывает t(): без него Jinja
+        # упала бы на неопределённой функции вместо показа 404.
+        lang = _lang(request)
         return templates.TemplateResponse(
             request,
             "error.html",
@@ -1385,6 +1431,7 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
                 "status_code": 404,
                 "message": "Страница не найдена: возможно, ссылка устарела "
                 "или в адресе опечатка.",
+                "t": lambda key, **kwargs: i18n.t(lang, key, **kwargs),
             },
             status_code=404,
         )
