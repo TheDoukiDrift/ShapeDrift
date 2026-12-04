@@ -537,6 +537,26 @@ def test_get_items_includes_unpublished_product(conn) -> None:
     assert items[0]["is_published"] is False
 
 
+# --- count_items -------------------------------------------------------------
+
+
+def test_count_items_sums_all_positions_including_unpublished(conn) -> None:
+    """Значок в шапке считает штуки, как cart_count страницы /cart."""
+    _token, cart_id = _new_guest_cart(conn)
+    _product, first = _add_product(conn, stock=10)
+    _hidden_product, hidden = _add_product(conn, stock=10, published=False)
+    _set_guest_qty(conn, cart_id, first, 2)
+    _set_guest_qty(conn, cart_id, hidden, 3)
+
+    assert guest_cart.count_items(conn, cart_id) == 5
+
+
+def test_count_items_of_empty_cart_is_zero(conn) -> None:
+    _token, cart_id = _new_guest_cart(conn)
+
+    assert guest_cart.count_items(conn, cart_id) == 0
+
+
 # --- remove_item -------------------------------------------------------------
 
 

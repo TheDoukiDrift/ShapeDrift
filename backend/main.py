@@ -177,6 +177,10 @@ def _template_context(
     }
     if context:
         ctx.update(context)
+    # Значок корзины на витрине: страница /cart и HTMX-фрагменты уже несут
+    # готовый cart_count, поэтому повторный SQL не выполняется.
+    if "cart_count" not in ctx:
+        ctx["cart_count"] = _cart_badge_count(request, payload)
     return ctx, payload, existing
 
 
@@ -291,6 +295,46 @@ def _delete_cookie(response: Response, name: str) -> None:
 def _guest_token(request: Request) -> str | None:
     """Подписанный токен гостевой корзины из cookie (без проверки записи)."""
     return request.cookies.get(guest_cart.GUEST_CART_COOKIE_NAME)
+
+
+def _cart_badge_count(request: Request, payload: dict) -> int | None:
+    """Сколько единиц в корзине для значка в шапке витрины.
+
+    Возвращает None, если считать нечего или нечем: нет ни сеанса
+    покупателя, ни cookie гостевой корзины, гостевая cookie не подтверждает
+    действующую запись либо база недоступна (значок просто скрыт, страница
+    остаётся рабочей). GET никогда не создаёт корзину: для гостя
+    используется find_guest_cart, а не ensure_guest_cart.
+
+    Админка значок не показывает, поэтому её страницы не делают лишний
+    запрос к корзине даже при наличии гостевой cookie в том же браузере.
+    """
+    if request.url.path.startswith("/admin"):
+        return None
+
+    uid = payload.get("uid")
+    token = _guest_token(request)
+    if not uid and not token:
+        return None
+
+    try:
+        with connection() as conn:
+            if uid:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT COALESCE(SUM(qty), 0) AS total "
+                        "FROM cart_items WHERE user_id = %s",
+                        (int(uid),),
+                    )
+                    row = cur.fetchone()
+                return int(row["total"] or 0)
+
+            cart_id = guest_cart.find_guest_cart(conn, token)
+            if cart_id is None:
+                return None
+            return guest_cart.count_items(conn, cart_id)
+    except Exception:  # noqa: BLE001 — значок не должен ломать витрину
+        return None
 
 
 def _product_label(row: dict, lang: str) -> str:

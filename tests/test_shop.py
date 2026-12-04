@@ -1207,27 +1207,59 @@ def test_cart_mutations_without_htmx_keep_redirect(web, dsn, path, data) -> None
         assert _cart_qty(db, user_id, variant_id) == expected
 
 
-def test_cart_badge_shows_real_count_and_hides_unknown_zero(web, dsn) -> None:
-    """На /cart счётчик знает число, на прочих страницах не показывает 0."""
+@pytest.mark.parametrize("logged_in", [False, True])
+def test_cart_badge_survives_navigation_from_cart_to_storefront(
+    web, dsn, logged_in
+) -> None:
+    """Непустая корзина показывает одно число на /cart, в каталоге и карточке.
+
+    Раньше бейдж знал счёт только на /cart и сразу после HX-изменений, а при
+    переходе на витрину терялся: _template_context не передавал cart_count.
+    Теперь количество берётся по подписанному сеансу покупателя или
+    действующей гостевой cookie и не создаёт новую корзину на GET.
+    """
+    with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as db:
+        product_id, variant_id = _add_product(db, stock=5)
+        if logged_in:
+            user_id = _add_user(db)
+            _put_in_cart(db, user_id, variant_id, 3)
+        else:
+            token, cart_id = guest_cart.ensure_guest_cart(db, None)
+            db.execute(
+                "INSERT INTO guest_cart_items (cart_id, variant_id, qty) "
+                "VALUES (%s, %s, 3)",
+                (cart_id, variant_id),
+            )
+
+    payload = {"uid": user_id, "role": "buyer"} if logged_in else {}
+    security.ensure_csrf(payload)
+    web.cookies.set(security.SESSION_COOKIE_NAME, security.sign_payload(payload))
+    if not logged_in:
+        web.cookies.set(guest_cart.GUEST_CART_COOKIE_NAME, token)
+
+    for page in (
+        web.get("/cart"),
+        web.get("/"),
+        web.get(f"/products/{product_id}"),
+    ):
+        assert page.status_code == 200
+        _depth, attrs = _cart_count_probe(page.text)
+        assert "hidden" not in (attrs.get("class") or "").split()
+        assert _cart_badge_number(page.text) == "3"
+
+
+def test_cart_badge_hidden_for_empty_buyer_cart_on_storefront(web, dsn) -> None:
+    """Пустая корзина не показывает ложный 0 на страницах витрины."""
     with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as db:
         user_id = _add_user(db)
-        _product_id, variant_id = _add_product(db, stock=5)
-        _put_in_cart(db, user_id, variant_id, 3)
 
     payload = {"uid": user_id, "role": "buyer"}
     security.ensure_csrf(payload)
     web.cookies.set(security.SESSION_COOKIE_NAME, security.sign_payload(payload))
 
-    cart_page = web.get("/cart")
-    assert cart_page.status_code == 200
-    _depth, attrs = _cart_count_probe(cart_page.text)
-    assert "hidden" not in (attrs.get("class") or "").split()
-    assert _cart_badge_number(cart_page.text) == "3"
-
     catalog_page = web.get("/")
     assert catalog_page.status_code == 200
     _depth, attrs = _cart_count_probe(catalog_page.text)
-    # Счётчик на витрине не запрашивают из базы; вместо ложного 0 он скрыт.
     assert "hidden" in (attrs.get("class") or "").split()
 
 

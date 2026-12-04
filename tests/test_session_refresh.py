@@ -3,12 +3,41 @@
 from __future__ import annotations
 
 import time
+from contextlib import contextmanager
 
 from fastapi.testclient import TestClient
 from itsdangerous.timed import TimestampSigner
 
 import backend.main as main
 from backend import config, security
+
+
+@contextmanager
+def _empty_cart_connection():
+    """Соединение-заглушка для значка корзины: пустая корзина без базы.
+
+    Страницы входа с подписанным сеансом покупателя запрашивают количество
+    для бейджа; тест про продление сеанса не должен открывать PostgreSQL.
+    """
+
+    class _Cursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb) -> bool:
+            return False
+
+        def execute(self, *_args, **_kwargs) -> None:
+            pass
+
+        def fetchone(self) -> dict:
+            return {"total": 0}
+
+    class _Connection:
+        def cursor(self, *_args, **_kwargs) -> _Cursor:
+            return _Cursor()
+
+    yield _Connection()
 
 
 def _client_with_session(token: str) -> TestClient:
@@ -18,6 +47,7 @@ def _client_with_session(token: str) -> TestClient:
 
 
 def test_authenticated_render_renews_expiry_and_preserves_csrf(monkeypatch) -> None:
+    monkeypatch.setattr(main, "connection", _empty_cart_connection)
     payload = {"uid": 42, "role": "buyer"}
     csrf = security.ensure_csrf(payload)
     issued_at = int(time.time()) - config.SESSION_MAX_AGE + 60
@@ -42,6 +72,7 @@ def test_authenticated_render_renews_expiry_and_preserves_csrf(monkeypatch) -> N
 
 
 def test_expired_buyer_cookie_is_not_resurrected(monkeypatch) -> None:
+    monkeypatch.setattr(main, "connection", _empty_cart_connection)
     payload = {"uid": 42, "role": "buyer"}
     security.ensure_csrf(payload)
     expired_at = int(time.time()) - config.SESSION_MAX_AGE - 1

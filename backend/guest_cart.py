@@ -330,6 +330,23 @@ def get_items(conn: Connection, cart_id: str) -> list[dict[str, Any]]:
         return [dict(row) for row in cur.fetchall()]
 
 
+def count_items(conn: Connection, cart_id: str) -> int:
+    """Суммарное количество единиц в гостевой корзине.
+
+    Нужен значку в шапке витрины: COUNT по guest_cart_items дешевле, чем
+    get_items с ценой и товаром, и ничего не создаёт. Скрытые позиции тоже
+    считаются — в /cart они остаются в корзине и входят в cart_count.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT COALESCE(SUM(qty), 0) AS total "
+            "FROM guest_cart_items WHERE cart_id = %s",
+            (cart_id,),
+        )
+        row = cur.fetchone()
+    return int(row["total"] or 0)
+
+
 def remove_item(conn: Connection, cart_id: str, variant_id: int) -> str | None:
     """Удалить позицию гостевой корзины.
 

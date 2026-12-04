@@ -201,10 +201,18 @@ def test_language_form_requires_csrf() -> None:
     assert response.status_code == 403
 
 
-def test_customer_logout_form_is_present_for_signed_in_user() -> None:
+def test_customer_logout_form_is_present_for_signed_in_user(monkeypatch) -> None:
     from fastapi.testclient import TestClient
     import backend.main as main
     from backend import security
+
+    # Значок корзины для подписанного сеанса пошёл бы в базу; тест про
+    # форму выхода, поэтому соединение запрещено, а витрина переживает
+    # недоступную базу так же, как в жизни (db_error).
+    def no_database(*_args, **_kwargs):
+        raise RuntimeError("тест без базы")
+
+    monkeypatch.setattr(main, "connection", no_database)
 
     client = TestClient(main.app)
     client.cookies.set(

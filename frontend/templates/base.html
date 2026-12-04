@@ -53,7 +53,7 @@
           <button class="theme-btn" type="submit" name="lang" value="en" {% if lang == 'en' %}aria-current="true"{% endif %}>EN</button>
         </form>
         {% if current_user %}
-        <form method="post" action="/logout" class="hidden sm:block">
+        <form method="post" action="/logout" class="hidden sm:inline-block">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <button type="submit" class="theme-btn">{{ t('nav.logout') }}</button>
         </form>
