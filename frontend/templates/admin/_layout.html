@@ -33,6 +33,11 @@
           </li>
         </ul>
       </nav>
+      <form method="post" action="/admin/logout" class="mt-2 border-t border-border/60 pt-2">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="flex min-h-11 w-full items-center px-3 text-left text-sm text-[#E3E4DE]/80 transition-colors duration-150 hover:bg-clay-hover/20"
+                type="submit">Выйти</button>
+      </form>
     </div>
   </aside>
 

@@ -201,6 +201,21 @@ def test_language_form_requires_csrf() -> None:
     assert response.status_code == 403
 
 
+def test_customer_logout_form_is_present_for_signed_in_user() -> None:
+    from fastapi.testclient import TestClient
+    import backend.main as main
+    from backend import security
+
+    client = TestClient(main.app)
+    client.cookies.set(
+        security.SESSION_COOKIE_NAME,
+        security.sign_payload({"uid": 17, "role": "customer"}),
+    )
+    response = client.get("/")
+    assert 'action="/logout"' in response.text
+    assert 'name="csrf_token"' in response.text
+
+
 def test_catalog_renders_english_name_and_russian_name_fallback(monkeypatch) -> None:
     from contextlib import contextmanager
     from fastapi.testclient import TestClient

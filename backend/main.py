@@ -1094,6 +1094,16 @@ def login_submit(
     return response
 
 
+@app.post("/logout", name="logout")
+def logout(
+    _: None = Depends(security.require_csrf),
+):
+    """Завершить stateless-сеанс покупателя удалением его cookie."""
+    response = RedirectResponse("/", status_code=303)
+    security.delete_session_cookie(response)
+    return response
+
+
 # --- Кабинет и заказы -------------------------------------------------------
 
 @app.get("/orders", name="orders_list")
@@ -1377,6 +1387,23 @@ def admin_verify_submit(
             "attempts_left": _attempts_left(challenge),
         },
     )
+
+
+@app.post("/admin/logout", name="admin_logout")
+def admin_logout(
+    request: Request,
+    _: None = Depends(security.require_csrf),
+):
+    """Отозвать сеанс панели и удалить обе админские cookie."""
+    sid = _admin_session_token(request)
+    if sid:
+        with connection() as conn:
+            admin_auth.delete_session(conn, sid)
+
+    response = RedirectResponse("/admin/login", status_code=303)
+    _delete_cookie(response, ADMIN_SESSION_COOKIE)
+    _delete_cookie(response, ADMIN_CHALLENGE_COOKIE)
+    return response
 
 
 @app.get("/admin", name="admin_index")

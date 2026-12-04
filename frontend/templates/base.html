@@ -52,6 +52,12 @@
           <button class="theme-btn" type="submit" name="lang" value="ru" {% if lang == 'ru' %}aria-current="true"{% endif %}>RU</button>
           <button class="theme-btn" type="submit" name="lang" value="en" {% if lang == 'en' %}aria-current="true"{% endif %}>EN</button>
         </form>
+        {% if current_user %}
+        <form method="post" action="/logout" class="hidden sm:block">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="theme-btn">{{ t('nav.logout') }}</button>
+        </form>
+        {% endif %}
         <div class="hidden border border-border sm:flex" role="group" aria-label="{{ t('theme.label') }}">
           <button type="button" class="theme-btn" data-theme-set="light"
                   aria-pressed="false" title="{{ t('theme.light') }}">{{ t('theme.light_short') }}</button>
@@ -105,6 +111,12 @@
               <button class="theme-btn" type="submit" name="lang" value="ru" {% if lang == 'ru' %}aria-current="true"{% endif %}>RU</button>
               <button class="theme-btn" type="submit" name="lang" value="en" {% if lang == 'en' %}aria-current="true"{% endif %}>EN</button>
             </form>
+            {% if current_user %}
+            <form method="post" action="/logout" class="mt-2 sm:hidden">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button type="submit" class="theme-btn w-full">{{ t('nav.logout') }}</button>
+            </form>
+            {% endif %}
           </div>
         </details>
       </div>
