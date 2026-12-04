@@ -37,24 +37,34 @@ def test_blank_values_are_ignored() -> None:
     assert build_search_condition("   ", "", "  ") == ("", [])
 
 
-def test_query_matches_three_columns_and_passes_parameters() -> None:
+def test_query_matches_four_columns_and_passes_parameters() -> None:
     sql, params = build_search_condition("ваза", None, None)
 
     assert sql.startswith("WHERE ")
-    assert sql.count("ILIKE %s") == 3
-    assert "p.name" in sql
+    assert sql.count("ILIKE %s") == 4
+    assert "p.name " in sql
     assert "p.name_en" in sql
+    assert "p.brand" in sql
     assert "p.sku" in sql
     # Текст покупателя не склеен с SQL — только параметр-шаблон.
     assert "ваза" not in sql
-    assert params == ["%ваза%", "%ваза%", "%ваза%"]
+    assert params == ["%ваза%", "%ваза%", "%ваза%", "%ваза%"]
+
+
+def test_query_searches_brand() -> None:
+    # Регрессия: методичка требует поиск по бренду, а не только по
+    # названию/коду модели (docs/refs-methodology.md, §2).
+    sql, params = build_search_condition("ShapeDrift", None, None)
+
+    assert "p.brand ILIKE %s" in sql
+    assert "%ShapeDrift%" in params
 
 
 def test_query_is_escaped_before_becoming_pattern() -> None:
     sql, params = build_search_condition("50%_off", None, None)
 
     assert "50%" not in sql
-    assert params == ["%50\\%\\_off%"] * 3
+    assert params == ["%50\\%\\_off%"] * 4
 
 
 def test_query_with_category_and_material_combine_with_and() -> None:
@@ -66,11 +76,11 @@ def test_query_with_category_and_material_combine_with_and() -> None:
     assert "p.category = %s" in sql
     assert "EXISTS" in sql
     assert "product_variants" in sql
-    # 3 параметра шаблона + категория + материал.
-    assert len(params) == 5
-    assert params[0] == params[1] == params[2] == "%ваза%"
-    assert params[3] == "декор"
-    assert params[4] == "PLA"
+    # 4 параметра шаблона + категория + материал.
+    assert len(params) == 6
+    assert params[0] == params[1] == params[2] == params[3] == "%ваза%"
+    assert params[4] == "декор"
+    assert params[5] == "PLA"
     # Пользовательские значения не попали в текст SQL.
     assert "декор" not in sql
     assert "PLA" not in sql

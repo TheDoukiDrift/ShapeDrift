@@ -1,13 +1,14 @@
 """Поиск и фильтры каталога.
 
-Модуль собирает условия поиска по названию и описанию через ILIKE, фильтры
-по категории, цене и наличию. Все значения передаются в psycopg
-параметрами (%s), поэтому ввод покупателя не попадает в текст SQL и запросы
-остаются параметризованными.
+Модуль собирает условия поиска по названию, бренду и коду модели через
+ILIKE, фильтры по категории, цене и наличию. Все значения передаются в
+psycopg параметрами (%s), поэтому ввод покупателя не попадает в текст SQL и
+запросы остаются параметризованными.
 
 Назначение модуля по методичке: выполнять поиск силами PostgreSQL на
 небольшом учебном каталоге, сохраняя выбранные условия в адресе страницы и
 возвращая их в форму, чтобы фильтры не сбрасывались при переходе по ссылкам.
+Гость ищет по названию, бренду или коду модели (docs/refs-methodology.md, §2).
 """
 
 from __future__ import annotations
@@ -60,10 +61,13 @@ def build_search_condition(
     term = _clean(q)
     if term is not None:
         pattern = f"%{escape_like(term)}%"
+        # Бренд тоже ищется (методичка: название, бренд или код модели).
+        # p.brand допускает NULL — в OR это даёт NULL, а не ложное совпадение.
         conditions.append(
-            "(p.name ILIKE %s OR p.name_en ILIKE %s OR p.sku ILIKE %s)"
+            "(p.name ILIKE %s OR p.name_en ILIKE %s"
+            " OR p.brand ILIKE %s OR p.sku ILIKE %s)"
         )
-        params.extend((pattern, pattern, pattern))
+        params.extend((pattern, pattern, pattern, pattern))
 
     category_value = _clean(category)
     if category_value is not None:
