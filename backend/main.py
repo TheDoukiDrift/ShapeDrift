@@ -133,6 +133,7 @@ def _money(value: Decimal | int | float | None) -> str:
 templates.env.filters["money"] = _money
 # asset_url() доступна во всех шаблонах: {{ asset_url('css/app.css') }}.
 templates.env.globals["asset_url"] = assets.asset_url
+templates.env.globals["photo_url"] = assets.photo_url
 
 
 # --- Общие помощники --------------------------------------------------------

@@ -94,7 +94,7 @@
         {% if product.photo %}
         <p class="mb-4">
           <img class="h-24 w-24 border border-border object-cover"
-               src="{{ asset_url('uploads/' ~ product.photo) }}"
+               src="{{ photo_url(product.photo) }}"
                alt="Фото товара {{ product.name }}" width="96" height="96" loading="lazy">
         </p>
         {% endif %}

@@ -14,7 +14,16 @@
 Заголовки:
 
     /static/...?v=...  -> Cache-Control: public, max-age=31536000, immutable
+    /static/...        -> Cache-Control: public, no-cache
     text/html          -> Cache-Control: private, no-store
+
+Условные запросы (ETag/Last-Modified и 304 на ``If-None-Match``) уже
+реализует Starlette StaticFiles; middleware их не дублирует, а только
+сопровождает парным Cache-Control. ``no-cache`` у неверсионированного
+адреса не запрещает хранить копию, но требует перепроверки: браузер
+шлёт ``If-None-Match`` и получает дешёвый 304 вместо эвристического
+кэша. Ошибочные ответы (404 и т. п.) не получают ни ``immutable``, ни
+долгого срока: 404 с ``?v=`` иначе застрял бы в кэше на год.
 
 Для HTML выбран ``no-store``: страницы содержат CSRF-токен и корзину
 покупателя, поэтому их нельзя отдавать из общего кэша. Юридические страницы
@@ -24,6 +33,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import threading
 from pathlib import Path
 
@@ -33,7 +43,14 @@ STATIC_DIR = BASE_DIR / "frontend" / "static"
 STATIC_URL_PREFIX = "/static/"
 VERSION_LENGTH = 12
 IMMUTABLE_CACHE = "public, max-age=31536000, immutable"
+REVALIDATE_CACHE = "public, no-cache"
 HTML_CACHE = "private, no-store"
+
+# Демонстрационные фотографии лежат в frontend/static/demo и указываются в
+# products.photo относительным путём demo/<файл>.webp. Загруженные через
+# админку файлы, как и раньше, — просто имя файла в frontend/static/uploads.
+DEMO_PHOTO_PREFIX = "demo/"
+_DEMO_PHOTO_RE = re.compile(r"^demo/[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 # Ключ — (относительный путь, mtime_ns, размер). Значение — полный hex-хеш.
 _hash_cache: dict[tuple[str, int, int], str] = {}
@@ -96,12 +113,57 @@ def asset_url(path: str) -> str:
     return f"{url}?v={digest[:VERSION_LENGTH]}"
 
 
+def photo_url(photo: str | None) -> str:
+    """URL фотографии товара для ``products.photo``.
+
+    Поддерживаются два вида значений:
+
+    * ``demo/<файл>.webp`` — демонстрационное изображение из
+      ``frontend/static/demo`` (путь уже отсчитывается от статики);
+    * имя файла загруженного фото — оно, как и раньше, отдаётся из
+      ``frontend/static/uploads``.
+
+    Любое значение вне ``demo/`` трактуется как имя загруженного файла:
+    каталог и ``..`` отбрасываются, поэтому абсолютные пути и переходы на
+    уровень выше не попадают в ссылку. Внутри ``demo/`` разрешён только
+    безопасный относительный путь, иначе возвращается пустая строка.
+    Схемы URL и ослабление ``photos.process_photo`` здесь не появляются.
+    """
+    value = (photo or "").strip()
+    if not value:
+        return ""
+
+    if value.startswith(DEMO_PHOTO_PREFIX):
+        if _DEMO_PHOTO_RE.match(value) is None:
+            return ""
+        return asset_url(value)
+
+    name = value.replace("\\", "/").rsplit("/", 1)[-1]
+    if name in {"", ".", ".."}:
+        return ""
+    return asset_url("uploads/" + name)
+
+
+def _cacheable_static_status(status_code: int) -> bool:
+    """Успешный ответ статики или 304 на условный запрос.
+
+    Ошибки (404, 405) сюда не попадают: их нельзя помечать ``immutable``,
+    иначе промах по адресу с ``?v=`` осел бы в кэше браузера на год.
+    """
+    return 200 <= status_code < 300 or status_code == 304
+
+
 def add_cache_headers(request, response) -> None:
     """Проставить Cache-Control для статики с версией и для HTML."""
     if request.url.path.startswith(STATIC_URL_PREFIX):
-        if request.query_params.get("v"):
-            response.headers["Cache-Control"] = IMMUTABLE_CACHE
-        return
+        if _cacheable_static_status(response.status_code):
+            if request.query_params.get("v"):
+                response.headers["Cache-Control"] = IMMUTABLE_CACHE
+            else:
+                # ETag/304 уже даёт StaticFiles; no-cache лишь требует
+                # перепроверки вместо эвристического срока жизни.
+                response.headers["Cache-Control"] = REVALIDATE_CACHE
+            return
 
     content_type = response.headers.get("content-type", "")
     if content_type.startswith("text/html"):

@@ -67,6 +67,33 @@ def test_asset_url_without_version_for_missing_file(static_dir) -> None:
     assert assets.asset_url("uploads/nope.webp") == "/static/uploads/nope.webp"
 
 
+def test_photo_url_keeps_uploaded_files_in_uploads(static_dir) -> None:
+    assert assets.photo_url("0f8a.webp") == "/static/uploads/0f8a.webp"
+
+
+def test_photo_url_serves_demo_images_from_static_demo(static_dir) -> None:
+    target = static_dir / "demo" / "pen-pot.webp"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"RIFF0000WEBP")
+
+    url = assets.photo_url("demo/pen-pot.webp")
+
+    match = VERSION_RE.match(url)
+    assert match is not None
+    assert match.group("path") == "demo/pen-pot.webp"
+
+
+def test_photo_url_rejects_path_traversal_and_absolute_paths(static_dir) -> None:
+    # Значение не из demo/ трактуется как имя загруженного файла: путь
+    # обрезается до базового имени и остаётся внутри /static/uploads/.
+    assert assets.photo_url("../../etc/passwd") == "/static/uploads/passwd"
+    assert assets.photo_url("/etc/passwd") == "/static/uploads/passwd"
+    # Выход из demo/ запрещён: такие значения не превращаются в ссылку.
+    assert assets.photo_url("demo/../../secret.webp") == ""
+    assert assets.photo_url("") == ""
+
+
+
 def test_static_middleware_sets_immutable_cache_for_versioned_url() -> None:
     response = client.get("/static/css/app.css?v=abc123")
 
