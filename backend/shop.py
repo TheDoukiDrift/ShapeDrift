@@ -2,8 +2,8 @@
 
 Модуль хранит позиции корзины в таблице cart_items, пересчитывает итоговую
 сумму и оформляет заказ в одной транзакции: запись в orders и order_items,
-списание остатков, списание и начисление баллов, очистка корзины. В заказ
-сохраняются получатель и адрес доставки (orders.recipient_name,
+списание остатков, списание и начисление баллов, удаление заказанных позиций
+из корзины. В заказ сохраняются получатель и адрес доставки (orders.recipient_name,
 orders.address) — это обязательные поля формы оформления. Каждая позиция
 order_items хранит variant_id, чтобы при отмене или отклонении заказа вернуть
 остаток именно тому варианту, который купили, и снимок названия, подписи,
@@ -11,7 +11,11 @@ order_items хранит variant_id, чтобы при отмене или от�
 
 Остатки читаются через SELECT ... FOR UPDATE OF product_variants, поэтому два
 одновременных заказа не продадут одну и ту же единицу товара: второй ждёт
-фиксации первого и затем видит уже уменьшенный остаток.
+фиксации первого и затем видит уже уменьшенный остаток. Строки products при
+этом читаются с FOR SHARE: скрыть товар (is_published = FALSE) можно только
+после коммита текущего заказа. Возврат остатков (_refund) берёт те же строки
+вариантов с FOR UPDATE и в том же порядке (product_id, variant_id), поэтому
+возврат и заказ не образуют взаимной блокировки.
 
 Контракт (имя — назначение):
 
@@ -23,8 +27,8 @@ order_items хранит variant_id, чтобы при отмене или от�
         баллы не больше min(баланс, floor(30 % суммы товаров)), пишется
         orders(total, points_spent, points_earned = floor(5 % от (сумма −
         списано))), order_items со снимками, остаток уменьшается, проводка
-        spend и баланс меняются, корзина очищается. Ошибка — откат, частичных
-        изменений нет.
+        spend и баланс меняются, заказанные позиции удаляются из корзины.
+        Ошибка — откат, частичных изменений нет.
     get_user_orders(conn, user_id) -> list[dict]
         Заказы покупателя от новых к старым.
     get_order(conn, order_id, user_id) -> dict | None
@@ -90,11 +94,20 @@ _ORDER_COLUMNS = """
     points_spent, points_earned, checkout_token, created_at
 """
 
-# Корзина с блокировкой строк вариантов. FOR UPDATE OF v держит блокировку
-# только на product_variants: строки корзины и товара читать «намертво»
-# незачем, а остаток — именно то, что делят два одновременных заказа.
-# Порядок по variant_id делает порядок захвата блокировок детерминированным
-# и исключает взаимную блокировку двух заказов с общими вариантами.
+# Корзина с блокировкой строк вариантов и товаров. FOR UPDATE OF v держит
+# блокировку на product_variants: остаток — именно то, что делят два
+# одновременных заказа. FOR SHARE OF p держит товар до конца транзакции,
+# поэтому проверка is_published ниже не может быть опровергнута чужим
+# UPDATE products ... SET is_published = FALSE: админский UPDATE ждёт коммита,
+# а не проскакивает между выборкой и вставкой заказа.
+# Скрытые товары (is_published = FALSE) не отбрасываются молча: checkout
+# отклоняет заказ целиком, а строка остаётся в корзине, где её видно и можно
+# удалить (см. guest_cart.get_items и main._user_cart_rows).
+# Порядок захвата блокировок — товар (p.id), затем вариант (ci.variant_id):
+# ORDER BY p.id, ci.variant_id вместе с порядком FOR SHARE OF p / FOR UPDATE
+# OF v делает его детерминированным и исключает взаимную блокировку двух
+# заказов с общими товарами и вариантами. Тот же порядок «товар → вариант →
+# cart_items» соблюдают guest_cart.add_item, _add_user_item и merge_on_login.
 _LOCK_CART_SQL = """
 SELECT
     ci.variant_id,
@@ -105,12 +118,14 @@ SELECT
     v.material || ' / ' || v.color AS variant_label,
     p.name  AS product_name,
     p.photo,
+    p.is_published,
     COALESCE(v.price, p.price) AS price
 FROM cart_items AS ci
 JOIN product_variants AS v ON v.id = ci.variant_id
 JOIN products AS p         ON p.id = v.product_id
 WHERE ci.user_id = %s
-ORDER BY ci.variant_id
+ORDER BY p.id, ci.variant_id
+FOR SHARE OF p
 FOR UPDATE OF v
 """
 
@@ -252,7 +267,14 @@ def _insert_order(
                 (points_spent, user_id),
             )
 
-        cur.execute("DELETE FROM cart_items WHERE user_id = %s", (user_id,))
+        # Позиции, вошедшие в заказ, убираем из корзины. Удаляются только они,
+        # а не все строки покупателя: позиция, добавленная параллельно после
+        # выборки, не должна пропасть.
+        cur.execute(
+            "DELETE FROM cart_items "
+            "WHERE user_id = %s AND variant_id = ANY(%s::bigint[])",
+            (user_id, [item["variant_id"] for item in items]),
+        )
 
     return order
 
@@ -270,7 +292,9 @@ def checkout(
     Повторный вызов с тем же ``checkout_token`` возвращает уже созданный заказ
     (идемпотентность повторной отправки формы); чужой токен — ValueError.
     Пустая корзина, нехватка остатка и слишком большое списание баллов тоже
-    ValueError, при этом изменения откатываются.
+    ValueError, при этом изменения откатываются. Скрытые товары
+    (``products.is_published = FALSE``) отклоняют заказ целиком: частичного
+    заказа нет, а строки остаются в корзине, где их видно и можно удалить.
 
     Возвращает словарь заказа с позициями в ``items``.
     """
@@ -297,7 +321,10 @@ def checkout(
 
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(_LOCK_CART_SQL, (user_id,))
-            items = [dict(row) for row in cur.fetchall()]
+            rows = cur.fetchall()
+        # Блокировки взяты в порядке (товар, вариант) — так он детерминирован.
+        # Порядок позиций заказа остаётся прежним: по variant_id.
+        items = sorted((dict(row) for row in rows), key=lambda row: row["variant_id"])
 
         # Пока ждали блокировку строк вариантов, параллельный запрос с тем же
         # токеном мог успеть зафиксировать заказ (и очистить корзину). Тогда
@@ -310,6 +337,19 @@ def checkout(
 
         if not items:
             raise ValueError("Корзина пуста")
+
+        # Скрытый товар не продаётся, но и не выбрасывается из корзины молча:
+        # иначе покупатель получил бы частичный заказ и не заметил потерю.
+        # Заказ отклоняется целиком, позиции остаются и доступны для удаления.
+        hidden_names = sorted(
+            {item["product_name"] for item in items if not item["is_published"]}
+        )
+        if hidden_names:
+            raise ValueError(
+                "В корзине есть товары, снятые с продажи: "
+                + ", ".join(hidden_names)
+                + ". Удалите их, чтобы оформить заказ."
+            )
 
         # Остаток проверяется уже под блокировкой строк вариантов.
         for item in items:
@@ -427,16 +467,30 @@ def _refund(conn: Connection, order: dict[str, Any]) -> None:
     вызов вернёт False до сюда), а UNIQUE (order_id, kind) в points_ledger не
     даст вставить вторую проводку refund. Баланс увеличивается только когда
     проводка действительно вставлена.
+
+    Строки вариантов блокируются сразу и в том же порядке, что checkout и
+    guest_cart.merge_on_login, — (product_id, variant_id). Порядок «товар →
+    вариант», а не по номеру variant_id, обязателен: иначе встречные возврат и
+    заказ с общими вариантами берут блокировки в обратном порядке и могут
+    взаимно заблокироваться. UPDATE идёт по уже заблокированным строкам, новых
+    блокировок в другом порядке он не берёт.
     """
     order_id = order["id"]
 
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
-            "SELECT variant_id, qty FROM order_items "
-            "WHERE order_id = %s ORDER BY variant_id",
+            """
+            SELECT oi.variant_id, oi.qty
+            FROM order_items AS oi
+            JOIN product_variants AS v ON v.id = oi.variant_id
+            WHERE oi.order_id = %s
+            ORDER BY v.product_id, oi.variant_id
+            FOR UPDATE OF v
+            """,
             (order_id,),
         )
-        for item in cur.fetchall():
+        items = cur.fetchall()
+        for item in items:
             cur.execute(
                 "UPDATE product_variants SET stock = stock + %s WHERE id = %s",
                 (item["qty"], item["variant_id"]),
