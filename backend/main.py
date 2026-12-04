@@ -1428,6 +1428,18 @@ JOIN users AS u ON u.id = o.user_id
 ORDER BY o.created_at DESC, o.id DESC
 """
 
+# Состав всех показанных заказов — одним запросом на список, чтобы панель
+# не делала запрос на каждый заказ (N+1). Поля берутся из снимка
+# order_items: название, вариант, цена и фото на момент покупки, поэтому
+# переименование или удаление текущего товара не меняет историю заказа.
+_ADMIN_ORDER_ITEMS_SQL = """
+SELECT
+    order_id, product_name, variant_label, photo, price, qty
+FROM order_items
+WHERE order_id = ANY(%s::bigint[])
+ORDER BY order_id, id
+"""
+
 
 def _admin_guard(request: Request, conn) -> Response | None:
     """Пропустить только действующий сеанс панели.
@@ -1562,12 +1574,29 @@ def _admin_products_context(
 
 
 def _admin_orders_context(conn, *, error: str | None = None) -> dict:
-    """Все заказы магазина с телефоном покупателя и переходами статусов."""
+    """Все заказы магазина с телефоном покупателя и переходами статусов.
+
+    Состав заказов читается вторым запросом сразу для всех заказов:
+    список остаётся одним SQL на orders и одним на order_items, без
+    запроса на каждую строку (N+1).
+    """
     with conn.cursor() as cur:
         cur.execute(_ADMIN_ORDERS_SQL)
         orders = [dict(row) for row in cur.fetchall()]
+
+    items_by_order: dict[int, list[dict]] = {
+        int(order["id"]): [] for order in orders
+    }
+    if orders:
+        with conn.cursor() as cur:
+            cur.execute(_ADMIN_ORDER_ITEMS_SQL, (list(items_by_order),))
+            for row in cur.fetchall():
+                item = dict(row)
+                items_by_order[int(item["order_id"])].append(item)
+
     return {
         "orders": orders,
+        "items_by_order": items_by_order,
         "error": error,
         "status_transitions": STATUS_TRANSITIONS,
     }

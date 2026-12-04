@@ -29,6 +29,7 @@
             <th scope="col">Получатель и адрес</th>
             <th scope="col">Статус</th>
             <th scope="col">Сумма</th>
+            <th scope="col">Состав</th>
             <th scope="col">Баллы</th>
             <th scope="col">Действия</th>
           </tr>
@@ -47,6 +48,35 @@
             </td>
             <td>{% with status=order.status %}{% include "partials/status_badge.html" %}{% endwith %}</td>
             <td class="whitespace-nowrap tabular-nums">{{ order.total|money }} ₽</td>
+            <td class="min-w-56 align-top">
+              {% set items = items_by_order.get(order.id, []) %}
+              {% if items %}
+              <details>
+                <summary class="cursor-pointer font-mono text-xs text-ink-2">
+                  {{ items|length }} поз.
+                </summary>
+                <ul class="mt-2 grid gap-2">
+                  {% for item in items %}
+                  <li class="flex items-start gap-2 text-xs">
+                    {% if item.photo %}
+                    <img class="h-8 w-8 shrink-0 border border-border object-cover"
+                         src="{{ photo_url(item.photo) }}" alt=""
+                         width="32" height="32" loading="lazy">
+                    {% endif %}
+                    <span class="min-w-0">
+                      <span class="block font-semibold text-ink">{{ item.product_name }}</span>
+                      <span class="block text-ink-2">
+                        {{ item.variant_label }} · {{ item.qty }} × {{ item.price|money }} ₽
+                      </span>
+                    </span>
+                  </li>
+                  {% endfor %}
+                </ul>
+              </details>
+              {% else %}
+              <span class="text-ink-2" aria-hidden="true">—</span>
+              {% endif %}
+            </td>
             <td class="whitespace-nowrap font-mono text-xs">
               −{{ order.points_spent }} / +{{ order.points_earned }}
             </td>

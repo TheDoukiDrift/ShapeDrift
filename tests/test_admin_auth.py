@@ -547,7 +547,58 @@ def test_malformed_demo_code_is_configuration_error(monkeypatch) -> None:
         admin_auth.create_challenge(None)
 
 
-# --- Страницы панели: EN-поля товара ---------------------------------------
+# --- Страницы панели: состав заказа и EN-поля товара -----------------------
+
+
+def test_admin_orders_shows_item_snapshot(web, conn) -> None:
+    """Панель показывает состав заказа из снимка order_items, а не товар."""
+    _admin_web_session(web, conn)
+
+    phone = f"+79{uuid.uuid4().int % 10**9:09d}"
+    user_id = conn.execute(
+        "INSERT INTO users (phone) VALUES (%s) RETURNING id", (phone,)
+    ).fetchone()["id"]
+    product_id = conn.execute(
+        "INSERT INTO products (name, category, sku, price, photo) "
+        "VALUES (%s, %s, %s, %s, %s) RETURNING id",
+        ("Текущее имя товара", "декор", f"SKU-{uuid.uuid4().hex[:10]}", "150.00", "vase.png"),
+    ).fetchone()["id"]
+    variant_id = conn.execute(
+        "INSERT INTO product_variants (product_id, material, color, stock) "
+        "VALUES (%s, 'PLA', 'White', 5) RETURNING id",
+        (product_id,),
+    ).fetchone()["id"]
+    order_id = conn.execute(
+        "INSERT INTO orders (user_id, recipient_name, address, total, checkout_token) "
+        "VALUES (%s, 'Иван', 'Рига', 300, gen_random_uuid()) RETURNING id",
+        (user_id,),
+    ).fetchone()["id"]
+    conn.execute(
+        "INSERT INTO order_items "
+        "(order_id, variant_id, product_name, variant_label, photo, price, qty) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        (
+            order_id,
+            variant_id,
+            "Имя на момент покупки",
+            "PLA / White",
+            "vase.png",
+            "150.00",
+            2,
+        ),
+    )
+    conn.commit()
+
+    page = web.get("/admin/orders")
+
+    assert page.status_code == 200
+    # Снимок, а не текущее название товара: историю заказа нельзя переписать.
+    assert "Имя на момент покупки" in page.text
+    assert "Текущее имя товара" not in page.text
+    assert "PLA / White" in page.text
+    assert "2 × 150,00 ₽" in page.text
+    assert "1 поз." in page.text
+    assert "/static/uploads/vase.png" in page.text
 
 
 def test_admin_product_form_saves_english_fields(web, conn) -> None:
