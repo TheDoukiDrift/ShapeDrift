@@ -171,3 +171,136 @@ def test_set_language_cookie_attributes() -> None:
 def test_set_language_cookie_rejects_unknown_language() -> None:
     with pytest.raises(ValueError):
         set_language_cookie(Response(), "de")
+
+
+def test_language_form_sets_cookie_and_persists_on_next_page() -> None:
+    from fastapi.testclient import TestClient
+    import backend.main as main
+
+    client = TestClient(main.app)
+    page = client.get("/", headers={"accept-language": "ru"})
+    assert 'lang="ru"' in page.text
+    assert 'name="lang" value="en"' in page.text
+    token = page.text.split('name="csrf_token" value="', 1)[1].split('"', 1)[0]
+
+    response = client.post(
+        "/language", data={"lang": "en", "csrf_token": token},
+        headers={"referer": "http://testserver/"}, follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert client.cookies.get("language") == "en"
+    assert 'lang="en"' in response.text
+    assert "Sign in" in response.text
+
+
+def test_language_form_requires_csrf() -> None:
+    from fastapi.testclient import TestClient
+    import backend.main as main
+
+    response = TestClient(main.app).post("/language", data={"lang": "en"})
+    assert response.status_code == 403
+
+
+def test_catalog_renders_english_name_and_russian_name_fallback(monkeypatch) -> None:
+    from contextlib import contextmanager
+    from fastapi.testclient import TestClient
+    import backend.main as main
+
+    @contextmanager
+    def fake_connection():
+        yield object()
+
+    monkeypatch.setattr(main, "connection", fake_connection)
+    monkeypatch.setattr(
+        main.catalog,
+        "list_products",
+        lambda *_args, **_kwargs: [
+            {"id": 1, "name": "Русское имя", "name_en": "English name",
+             "sku": "A1", "category": "Украшения", "brand": None,
+             "price_min": 1, "price_max": 1, "photo": None},
+            {"id": 2, "name": "Резервное имя", "name_en": None,
+             "sku": "A2", "category": "Украшения", "brand": None,
+             "price_min": 1, "price_max": 1, "photo": None},
+        ],
+    )
+    monkeypatch.setattr(
+        main.catalog, "list_filters",
+        lambda *_args: {"categories": [], "materials": []},
+    )
+    client = TestClient(main.app)
+    client.cookies.set("language", "en")
+
+    response = client.get("/")
+
+    assert "English name" in response.text
+    assert "Резервное имя" in response.text
+    assert "Русское имя" not in response.text
+
+
+@pytest.mark.parametrize("path", ["/login", "/legal/terms"])
+def test_content_language_header_matches_rendered_storefront_language(path) -> None:
+    """Content-Language отражает фактический язык витрины, а не всегда ru."""
+    from fastapi.testclient import TestClient
+    import backend.main as main
+
+    client = TestClient(main.app)
+    russian = client.get(path)
+    assert russian.status_code == 200
+    assert russian.headers["content-language"] == "ru"
+    assert 'lang="ru"' in russian.text
+
+    client.cookies.set("language", "en")
+    english = client.get(path)
+    assert english.status_code == 200
+    assert english.headers["content-language"] == "en"
+    assert 'lang="en"' in english.text
+
+    # Accept-Language тоже выбирает язык, если cookie ещё нет.
+    fresh = TestClient(main.app)
+    from_header = fresh.get(path, headers={"accept-language": "en-US,en;q=0.9"})
+    assert from_header.headers["content-language"] == "en"
+
+
+def test_product_renders_english_name_and_description_with_russian_fallback(
+    monkeypatch,
+) -> None:
+    from contextlib import contextmanager
+    from fastapi.testclient import TestClient
+    import backend.main as main
+
+    @contextmanager
+    def fake_connection():
+        yield object()
+
+    monkeypatch.setattr(main, "connection", fake_connection)
+    monkeypatch.setattr(
+        main.catalog,
+        "get_product",
+        lambda *_args: {
+            "id": 1, "name": "Русское имя", "name_en": "English name",
+            "description": "Русское описание", "description_en": "English description",
+            "category": "Украшения", "brand": None, "sku": "A1",
+            "price": 1, "photo": None, "variants": [],
+        },
+    )
+    client = TestClient(main.app)
+    client.cookies.set("language", "en")
+    response = client.get("/products/1")
+
+    assert "English name" in response.text
+    assert "English description" in response.text
+    assert "Русское описание" not in response.text
+
+    monkeypatch.setattr(
+        main.catalog,
+        "get_product",
+        lambda *_args: {
+            "id": 1, "name": "Русское имя", "name_en": None,
+            "description": "Русское описание", "description_en": None,
+            "category": "Украшения", "brand": None, "sku": "A1",
+            "price": 1, "photo": None, "variants": [],
+        },
+    )
+    fallback = client.get("/products/1")
+    assert "Русское имя" in fallback.text
+    assert "Русское описание" in fallback.text

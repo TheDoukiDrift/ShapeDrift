@@ -1,0 +1,173 @@
+{# Позиции корзины и форма оформления. Этот же блок возвращается HTMX
+   после /cart/change и /cart/remove, поэтому id="cart-content" должен
+   оставаться единственным на странице. Обычная форма без JavaScript
+   отправляется по action и получает redirect на /cart. #}
+<div id="cart-content">
+  {% if cart_error %}
+  <div class="form-error mb-5" role="alert">{{ cart_error }}</div>
+  {% endif %}
+
+  {% if has_unavailable %}
+  <div class="form-error mb-5" role="alert">
+    {{ t('cart.unavailable_notice') }}
+  </div>
+  {% endif %}
+
+  {% if lines %}
+  <div class="panel mt-6 overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="table">
+        <caption class="sr-only">{{ t('cart.items') }}</caption>
+        <thead>
+          <tr>
+            <th scope="col">{{ t('cart.product') }}</th>
+            <th scope="col">{{ t('cart.variant') }}</th>
+            <th scope="col">{{ t('cart.price') }}</th>
+            <th scope="col">{{ t('cart.quantity_short') }}</th>
+            <th scope="col">{{ t('cart.subtotal') }}</th>
+            <th scope="col"><span class="sr-only">{{ t('cart.actions') }}</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for line in lines %}
+          <tr>
+            <th scope="row" class="font-normal">
+              {% if line.product_id and line.available %}
+              <a class="font-semibold underline-offset-4 hover:underline" href="/products/{{ line.product_id }}">{{ line.name }}</a>
+              {% else %}
+              {{ line.name }}
+              {% endif %}
+            </th>
+            <td class="text-ink-2">
+              {{ line.label }}
+              {% if not line.available %}
+              <span class="badge badge--warning ml-2">{{ t('cart.unavailable') }}</span>
+              {% endif %}
+            </td>
+            <td class="tabular-nums">{{ line.price|money }} ₽</td>
+            <td class="tabular-nums">
+              {% if line.available %}
+              <form method="post" action="/cart/change" class="flex items-center gap-2"
+                    hx-post="/cart/change" hx-trigger="change"
+                    hx-target="#cart-content" hx-swap="outerHTML">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="variant_id" value="{{ line.variant_id }}">
+                <label class="sr-only" for="quantity-{{ line.variant_id }}">{{ t('cart.quantity') }}</label>
+                <input class="field w-20" id="quantity-{{ line.variant_id }}"
+                       name="quantity" type="number" min="1" max="99" step="1"
+                       value="{{ line.qty }}" required>
+                <button type="submit" class="btn btn--ghost btn--sm">{{ t('cart.update') }}</button>
+              </form>
+              {% else %}
+              {{ line.qty }}
+              {% endif %}
+            </td>
+            <td class="tabular-nums">{{ line.line_total|money }} ₽</td>
+            <td>
+              <form method="post" action="/cart/remove"
+                    hx-post="/cart/remove" hx-target="#cart-content" hx-swap="outerHTML">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="variant_id" value="{{ line.variant_id }}">
+                <button type="submit" class="btn btn--ghost btn--sm"
+                        aria-label="{{ t('cart.remove_aria', name=line.name) }}">{{ t('cart.remove') }}</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr>
+            <th scope="row" colspan="5" class="text-right">{{ t('cart.available_total') }}</th>
+            <td>
+              <span class="price-tag">{{ total|money }} ₽</span>
+            </td>
+          </tr>
+          {% if has_unavailable %}
+          <tr>
+            <td colspan="6" class="text-right text-sm text-ink-2">
+              {{ t('cart.unavailable_total', amount=unavailable_total|money) }}
+            </td>
+          </tr>
+          {% endif %}
+        </tfoot>
+      </table>
+    </div>
+  </div>
+
+  {% if is_logged_in %}
+  <form class="panel mt-6 grid gap-5 p-4 md:grid-cols-2 md:p-6"
+        method="post" action="/cart/checkout" aria-labelledby="checkout-title">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {# Токен формы: повторная отправка того же токена не создаёт второй заказ. #}
+    <input type="hidden" name="checkout_token" value="{{ checkout_token }}">
+
+    <div class="md:col-span-2">
+      <h2 id="checkout-title" class="font-heading text-xl font-bold">{{ t('cart.checkout') }}</h2>
+      <p class="mt-1 text-sm text-ink-2">{{ t('cart.delivery_points') }}</p>
+      <p class="mt-1 text-xs text-ink-2">
+        {{ t('cart.legal_lead') }}
+        <a class="underline underline-offset-2 hover:text-clay-text" href="/legal/terms">{{ t('legal.terms') }}</a>,
+        <a class="underline underline-offset-2 hover:text-clay-text" href="/legal/privacy">{{ t('legal.privacy') }}</a>,
+        <a class="underline underline-offset-2 hover:text-clay-text" href="/legal/delivery">{{ t('legal.delivery') }}</a>,
+        <a class="underline underline-offset-2 hover:text-clay-text" href="/legal/returns">{{ t('legal.returns') }}</a>.
+      </p>
+    </div>
+
+    <p>
+      <label class="label" for="recipient_name">{{ t('cart.recipient') }}</label>
+      <input class="field" id="recipient_name" name="recipient_name" type="text"
+             value="{{ form.get('recipient_name', '') }}"
+             autocomplete="name" required>
+    </p>
+
+    <p>
+      <label class="label" for="address">{{ t('cart.address') }}</label>
+      <input class="field" id="address" name="address" type="text"
+             value="{{ form.get('address', '') }}"
+             autocomplete="street-address" required>
+    </p>
+
+    <p>
+      <label class="label" for="points_to_spend">{{ t('cart.points_to_spend') }}</label>
+      <input class="field max-w-40" id="points_to_spend" name="points_to_spend" type="number"
+             min="0" max="{{ max_points }}" step="1"
+             value="{{ form.get('points_to_spend', 0) }}">
+      <span class="hint">
+        {{ t('cart.points_available', max=max_points, balance=points_balance) }}
+      </span>
+    </p>
+
+    <div class="flex flex-col justify-between gap-4 border-t border-border pt-4 md:col-span-2 md:flex-row md:items-end">
+      <p class="text-sm text-ink-2">
+        {{ t('cart.available_amount') }} <strong class="text-ink">{{ total|money }} ₽</strong>.
+        {% if has_unavailable %}
+        {{ t('cart.remove_unavailable') }}
+        {% endif %}
+        {{ t('cart.points_reduce') }}
+      </p>
+      <p>
+        <button type="submit" class="btn btn--primary"
+                {% if has_unavailable %}disabled aria-disabled="true"{% endif %}>{{ t('cart.place_order') }}</button>
+      </p>
+    </div>
+  </form>
+  {% else %}
+  <div class="panel mt-6 px-5 py-6">
+    <p class="font-heading text-lg font-bold">{{ t('cart.login_required') }}</p>
+    <p class="mt-2 text-ink-2">{{ t('cart.login_explanation') }}</p>
+    <p class="mt-4"><a class="btn btn--primary" href="/login">{{ t('cart.login_to_checkout') }}</a></p>
+  </div>
+  {% endif %}
+
+  {% else %}
+  <div class="panel cut mt-6 px-5 py-10">
+    <p class="font-heading text-2xl font-bold">{{ t('cart.empty_heading') }}</p>
+    <p class="mt-2 max-w-lg text-ink-2">
+      {{ t('cart.empty') }} {{ t('cart.empty_hint') }}
+    </p>
+    <p class="mt-5">
+      <a class="btn btn--primary" href="/">{{ t('cart.go_catalog') }}</a>
+    </p>
+  </div>
+  {% endif %}
+</div>

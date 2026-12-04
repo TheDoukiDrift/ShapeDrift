@@ -27,9 +27,11 @@ from pathlib import Path
 
 import psycopg
 import pytest
+from fastapi.testclient import TestClient
 from psycopg.rows import dict_row
 
-from backend import admin_auth, config
+import backend.main as main
+from backend import admin_auth, config, security
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PG_DIR = Path("/tmp/opencode/pg-admin")
@@ -222,6 +224,13 @@ def conn(pg_dsn: str):
         connection.close()
 
 
+@pytest.fixture()
+def web(pg_dsn: str, monkeypatch) -> TestClient:
+    """TestClient панели, направленный в тот же временный кластер."""
+    monkeypatch.setattr(config, "DATABASE_URL", pg_dsn)
+    return TestClient(main.app)
+
+
 # --- Помощники --------------------------------------------------------------
 
 
@@ -260,6 +269,21 @@ def _challenge_row(conn, token: str) -> dict:
         "FROM admin_login_challenges WHERE id = %s",
         (int(token),),
     ).fetchone()
+
+
+def _admin_web_session(web, conn) -> None:
+    """Выдать TestClient действующий сеанс панели без прохождения формы."""
+    challenge = _create(conn)
+    ok, session_token = _verify(conn, challenge)
+    assert ok is True
+    web.cookies.set(
+        main.ADMIN_SESSION_COOKIE,
+        security.sign_payload({"sid": str(session_token)}),
+    )
+
+
+def _csrf_token(response) -> str:
+    return response.text.split('name="csrf_token" value="', 1)[1].split('"', 1)[0]
 
 
 # --- Первый шаг: логин и пароль --------------------------------------------
@@ -521,3 +545,68 @@ def test_malformed_demo_code_is_configuration_error(monkeypatch) -> None:
 
     with pytest.raises(RuntimeError, match="6 цифр"):
         admin_auth.create_challenge(None)
+
+
+# --- Страницы панели: EN-поля товара ---------------------------------------
+
+
+def test_admin_product_form_saves_english_fields(web, conn) -> None:
+    """Форма товара принимает EN-название и описание, create и update их пишут."""
+    _admin_web_session(web, conn)
+    page = web.get("/admin/products")
+    assert page.status_code == 200
+    assert 'name="name_en"' in page.text
+    assert 'name="description_en"' in page.text
+    csrf = _csrf_token(page)
+    sku = f"EN-{uuid.uuid4().hex[:10]}"
+
+    created = web.post(
+        "/admin/products",
+        data={
+            "csrf_token": csrf,
+            "name": "Ваза формы",
+            "name_en": "Form vase EN",
+            "sku": sku,
+            "category": "декор",
+            "price": "120.00",
+            "description": "Русское описание",
+            "description_en": "English description",
+            "brand": "ShapeDrift",
+            "is_published": "on",
+        },
+        follow_redirects=False,
+    )
+    assert created.status_code == 303
+
+    row = conn.execute(
+        "SELECT id, name_en, description_en FROM products WHERE sku = %s",
+        (sku,),
+    ).fetchone()
+    assert row is not None
+    assert row["name_en"] == "Form vase EN"
+    assert row["description_en"] == "English description"
+
+    updated = web.post(
+        f"/admin/products/{row['id']}/update",
+        data={
+            "csrf_token": csrf,
+            "name": "Ваза формы",
+            "name_en": "Updated vase EN",
+            "sku": sku,
+            "category": "декор",
+            "price": "120.00",
+            "description": "Русское описание",
+            "description_en": "Updated description EN",
+            "brand": "ShapeDrift",
+            "is_published": "on",
+        },
+        follow_redirects=False,
+    )
+    assert updated.status_code == 303
+
+    saved = conn.execute(
+        "SELECT name_en, description_en FROM products WHERE id = %s",
+        (row["id"],),
+    ).fetchone()
+    assert saved["name_en"] == "Updated vase EN"
+    assert saved["description_en"] == "Updated description EN"

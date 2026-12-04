@@ -76,3 +76,39 @@ def test_legal_locale_keys_match() -> None:
     ):
         assert key in legal_ru, key
         assert dictionaries["en"][key], key
+
+
+def test_returns_page_discloses_request_flow_is_not_implemented() -> None:
+    response = client.get("/legal/returns")
+
+    assert response.status_code == 200
+    assert "подать заявку на возврат" in response.text.lower()
+    assert "эти функции не реализованы" in response.text.lower()
+    assert "Откройте заказ в разделе" not in response.text
+
+
+def test_terms_page_does_not_claim_customer_contact_channel() -> None:
+    response = client.get("/legal/terms")
+
+    assert response.status_code == 200
+    assert "заявки и контакты не реализованы" in response.text.lower()
+    assert "связаться с мастерской можно со страницы заказа или через кабинет" not in response.text.lower()
+
+
+def test_privacy_page_does_not_claim_data_request_channel_or_blanket_nondisclosure() -> None:
+    response = client.get("/legal/privacy")
+
+    assert response.status_code == 200
+    assert "запросы на доступ к данным, их исправление или удаление" in response.text.lower()
+    assert "не реализованы" in response.text.lower()
+    assert "не передаём третьим лицам" not in response.text.lower()
+    assert "отзыв согласия и контакты не реализованы" in response.text.lower()
+
+
+def test_timetables_and_processes_are_labeled_as_hypothetical_examples() -> None:
+    for path in ("/legal/returns", "/legal/terms", "/legal/delivery"):
+        response = client.get(path)
+
+        assert response.status_code == 200
+        assert "условные учебные примеры" in response.text.lower(), path
+        assert "не реальные обязательства проекта" in response.text.lower(), path

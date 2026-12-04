@@ -28,7 +28,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -152,17 +152,14 @@ def _session_csrf(payload: dict) -> str:
     return security.ensure_csrf(payload)
 
 
-def _render(
-    request: Request,
-    template_name: str,
-    context: dict | None = None,
-    status_code: int = 200,
-):
-    """Отрисовать шаблон с CSRF-токеном, языком и подписями.
+def _template_context(
+    request: Request, context: dict | None = None
+) -> tuple[dict, dict, dict | None]:
+    """Собрать общий контекст шаблона: язык, CSRF и подписи.
 
-    Если у запроса ещё нет сеанса или в нём нет ``_csrf``, cookie сеанса
-    записывается вместе с ответом: иначе форма на странице получила бы
-    токен, которого нет в cookie, и следующий POST вернул бы 403.
+    Возвращает (контекст, payload, исходный сеанс). Один и тот же набор
+    используется и полной страницей, и HTMX-фрагментом, поэтому токен формы
+    в ответе всегда совпадает с cookie сеанса.
     """
     lang = _lang(request)
     existing = security.session_from_request(request)
@@ -180,12 +177,26 @@ def _render(
     }
     if context:
         ctx.update(context)
+    return ctx, payload, existing
 
-    response = templates.TemplateResponse(
-        request, template_name, ctx, status_code=status_code
+
+def _refresh_session_cookie(
+    request: Request,
+    response: Response,
+    payload: dict,
+    existing: dict | None,
+    lang: str,
+    status_code: int = 200,
+) -> None:
+    """Записать сеанс и язык, если их ещё нет в cookie запроса."""
+    refresh_buyer_session = (
+        bool(payload.get("uid")) and 200 <= status_code < 300
     )
-
-    if existing is None or security.CSRF_SESSION_KEY not in existing:
+    if (
+        existing is None
+        or security.CSRF_SESSION_KEY not in existing
+        or refresh_buyer_session
+    ):
         security.set_session_cookie(response, payload)
 
     # Язык: ручной выбор не перетираем, при первом визите фиксируем
@@ -193,6 +204,56 @@ def _render(
     if not request.cookies.get(i18n.COOKIE_NAME):
         i18n.set_language_cookie(response, lang)
 
+
+def _render(
+    request: Request,
+    template_name: str,
+    context: dict | None = None,
+    status_code: int = 200,
+):
+    """Отрисовать шаблон с CSRF-токеном, языком и подписями.
+
+    Если у запроса ещё нет сеанса или в нём нет ``_csrf``, cookie сеанса
+    записывается вместе с ответом: иначе форма на странице получила бы
+    токен, которого нет в cookie, и следующий POST вернул бы 403.
+    """
+    ctx, payload, existing = _template_context(request, context)
+
+    response = templates.TemplateResponse(
+        request, template_name, ctx, status_code=status_code
+    )
+    # Content-Language отражает фактический язык витрины (cookie →
+    # Accept-Language → ru), который выбрал i18n для этого запроса.
+    response.headers["Content-Language"] = ctx["lang"]
+
+    _refresh_session_cookie(
+        request, response, payload, existing, ctx["lang"], status_code
+    )
+    return response
+
+
+def _render_partial(
+    request: Request,
+    template_names: list[str] | tuple[str, ...],
+    context: dict | None = None,
+    status_code: int = 200,
+):
+    """Отрисовать один или несколько фрагментов без каркаса base.html.
+
+    Нужен HTMX-обработчикам корзины: основной partial и OOB-счётчик
+    отдаются одним HTML-ответом, а cookie сеанса и языка сохраняются так
+    же, как у полной страницы.
+    """
+    ctx, payload, existing = _template_context(request, context)
+    html = "".join(
+        templates.get_template(name).render(ctx) for name in template_names
+    )
+    response = HTMLResponse(content=html, status_code=status_code)
+    response.headers["Content-Language"] = ctx["lang"]
+
+    _refresh_session_cookie(
+        request, response, payload, existing, ctx["lang"], status_code
+    )
     return response
 
 
@@ -311,6 +372,7 @@ SELECT
     p.name AS product_name,
     p.name_en,
     p.photo,
+    p.is_published,
     v.material,
     v.color
 FROM cart_items AS ci
@@ -322,7 +384,12 @@ ORDER BY ci.variant_id
 
 
 def _user_cart_rows(conn, user_id: int) -> list[dict]:
-    """Позиции корзины покупателя для страницы /cart."""
+    """Позиции корзины покупателя для страницы /cart.
+
+    Скрытые товары не отфильтровываются: страница помечает их как
+    недоступные, а покупатель удаляет позицию через /cart/remove. Иначе
+    такая позиция была бы невидимой и не давала бы оформить заказ.
+    """
     with conn.cursor() as cur:
         cur.execute(_USER_CART_SQL, (int(user_id),))
         return [dict(row) for row in cur.fetchall()]
@@ -353,23 +420,42 @@ def _cart_context(
     conn,
     uid,
     lines: list[dict],
-    total: Decimal,
     *,
     checkout_token: str | None = None,
     form: dict | None = None,
     error: str | None = None,
 ) -> dict:
-    """Контекст страницы /cart: строки, баллы и токен формы оформления."""
+    """Контекст страницы /cart: строки, баллы и токен формы оформления.
+
+    ``total`` — сумма только доступных позиций. Недоступные (снятые с
+    продажи) в заказ не входят, поэтому не должны попадать ни в итог, ни в
+    предел списания баллов: иначе страница обещала бы сумму, которую
+    checkout отклонит. Их сумма отдельно лежит в ``unavailable_total``,
+    чтобы шаблон мог честно подписать, что именно не вошло.
+    """
     balance = _points_balance(conn, int(uid)) if uid else 0
+    available_total = sum(
+        (line["line_total"] for line in lines if line["available"]),
+        Decimal("0"),
+    )
+    unavailable_total = sum(
+        (line["line_total"] for line in lines if not line["available"]),
+        Decimal("0"),
+    )
     return {
         "lines": lines,
-        "total": total,
+        "total": available_total,
+        "unavailable_total": unavailable_total,
+        "has_unavailable": any(not line["available"] for line in lines),
         "is_logged_in": bool(uid),
         "points_balance": balance,
-        "max_points": _max_points(total, balance),
+        "max_points": _max_points(available_total, balance),
         "checkout_token": checkout_token or str(uuid.uuid4()),
         "form": form or {},
         "error": error,
+        # Счётчик в шапке считается из уже загруженных строк: отдельный
+        # запрос к базе ради значка не нужен.
+        "cart_count": sum(int(line["qty"]) for line in lines),
     }
 
 
@@ -385,12 +471,10 @@ def _cart_error_page(
     """Перерисовать /cart с сообщением, сохранив введённые поля и токен."""
     rows = _user_cart_rows(conn, uid)
     lines = _cart_lines(rows, lang)
-    total = sum((line["line_total"] for line in lines), Decimal("0"))
     context = _cart_context(
         conn,
         uid,
         lines,
-        total,
         checkout_token=checkout_token,
         form=form,
         error=error,
@@ -414,9 +498,78 @@ def _cart_lines(rows: list[dict], lang: str) -> list[dict]:
                 "qty": qty,
                 "price": price,
                 "line_total": price * qty,
+                # Снятый с продажи товар остаётся в корзине, но оформить его
+                # нельзя: страница помечает строку и предлагает удалить.
+                "available": bool(row.get("is_published", True)),
             }
         )
     return lines
+
+
+def _cart_rows_for(request: Request, conn, uid, token: str | None = None) -> list[dict]:
+    """Позиции корзины текущего покупателя или гостя без создания новой."""
+    if uid:
+        return _user_cart_rows(conn, int(uid))
+    if token is None:
+        token = _guest_token(request)
+    if not token:
+        return []
+    cart_id = guest_cart.find_guest_cart(conn, token)
+    return guest_cart.get_items(conn, cart_id) if cart_id else []
+
+
+def _is_htmx(request: Request) -> bool:
+    """Запрос отправлен HTMX (заголовок HX-Request: true)."""
+    return (request.headers.get("HX-Request") or "").lower() == "true"
+
+
+def _localize_cart_error(lang: str, exc: ValueError) -> str:
+    """Перевести типовые ошибки корзины на язык витрины.
+
+    Домен (guest_cart и main) отвечает по-русски; для HTMX-фрагмента этого
+    мало, поэтому известные причины получают ключ перевода. Незнакомая
+    ошибка не показывает сырой текст, а просит обновить страницу.
+    """
+    text = str(exc)
+    if "Гостевая корзина" in text:
+        return i18n.t(lang, "cart.error_guest")
+    if "количество должно быть" in text:
+        return i18n.t(lang, "cart.error_quantity")
+    if "Доступно не больше" in text:
+        match = re.search(r"(\d+)", text)
+        return i18n.t(
+            lang, "cart.error_stock", stock=match.group(1) if match else "?"
+        )
+    if "Товар снят с продажи" in text:
+        return i18n.t(lang, "cart.error_unavailable")
+    if "не найдена" in text or "не найден" in text:
+        return i18n.t(lang, "cart.error_not_found")
+    return i18n.t(lang, "cart.error_generic")
+
+
+def _cart_partial_response(
+    request: Request, conn, uid, *, error: str | None = None, token: str | None = None
+):
+    """HTML-фрагмент корзины и OOB-счётчик для ответа HTMX.
+
+    Основной блок сохраняет id="cart-content", поэтому следующий запрос
+    снова найдёт цель. Счётчик в шапке приходит отдельным элементом с
+    hx-swap-oob и заменяет #cart-count без повторной загрузки страницы.
+    """
+    lang = _lang(request)
+    rows = _cart_rows_for(request, conn, uid, token)
+    lines = _cart_lines(rows, lang)
+    context = _cart_context(conn, uid, lines)
+    # Счётчик в ответе HTMX обязан заменить #cart-count в шапке, а не
+    # остаться вторым обычным бейджем внутри вставленного фрагмента.
+    context["oob"] = True
+    if error:
+        context["cart_error"] = error
+    return _render_partial(
+        request,
+        ("partials/cart.html", "partials/cart_count.html"),
+        context,
+    )
 
 
 # Строка платежа заказа. ON CONFLICT (order_id) DO NOTHING делает повторную
@@ -436,7 +589,15 @@ def cart_add(
     qty: int = Form(1),
     _: None = Depends(security.require_csrf),
 ):
-    """Добавить вариант в корзину гостя или вошедшего покупателя."""
+    """Добавить вариант в корзину гостя или вошедшего покупателя.
+
+    Слитая корзина — не повод заводить новую: если гостевая корзина успела
+    объединиться с аккаунтом между проверкой токена и записью, клиент уже
+    вошёл (или входит прямо сейчас), и новая гостевая корзина осталась бы
+    сиротой — позиция легла бы туда, где покупатель её никогда не увидит.
+    Поэтому такой запрос получает 409 с просьбой обновить страницу и
+    повторить добавление, а в базе не появляется ни корзины, ни позиции.
+    """
     qty = max(1, min(int(qty), guest_cart.MAX_QTY))
     payload = _session_payload(request)
     uid = payload.get("uid")
@@ -450,7 +611,19 @@ def cart_add(
         with connection() as conn:
             try:
                 new_token, cart_id = guest_cart.ensure_guest_cart(conn, token)
-                guest_cart.add_item(conn, cart_id, variant_id, qty)
+                new_token = guest_cart.add_item(conn, cart_id, variant_id, qty)
+            except guest_cart.GuestCartMerged:
+                # Корзина слилась с аккаунтом, пока шла проверка. Новая
+                # гостевая корзина здесь не создаётся: клиент уже вошёл, и
+                # позиция потерялась бы в корзине-сироте. Честный ответ —
+                # обновить страницу и повторить добавление.
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Гостевая корзина уже перенесена в аккаунт. "
+                        "Обновите страницу и повторите добавление."
+                    ),
+                ) from None
             except ValueError as exc:
                 # Нет варианта или не хватает остатка — это ошибка ввода,
                 # а не сбой сервера.
@@ -463,15 +636,33 @@ def cart_add(
 
 
 def _add_user_item(conn, user_id: int, variant_id: int, qty: int) -> None:
-    """UPSERT позиции в cart_items с ограничением остатка и лимита 99."""
+    """UPSERT позиции в cart_items с ограничением остатка и лимита 99.
+
+    Скрытый товар (products.is_published = FALSE) не добавляется: схема
+    обещает, что такой товар не попадает в корзину, а каталог его не
+    показывает. Строка товара читается с FOR SHARE, поэтому конкурентное
+    ``UPDATE products SET is_published = FALSE`` ждёт коммита и не проходит
+    между проверкой и записью. Строка варианта читается с FOR UPDATE, поэтому
+    два одновременных добавления одного варианта не теряют количество (как в
+    guest_cart.add_item). Блокировки берутся в порядке товар → вариант.
+    """
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT stock FROM product_variants WHERE id = %s",
+            """
+            SELECT v.stock, p.is_published
+            FROM product_variants AS v
+            JOIN products AS p ON p.id = v.product_id
+            WHERE v.id = %s
+            FOR SHARE OF p
+            FOR UPDATE OF v
+            """,
             (variant_id,),
         )
         row = cur.fetchone()
         if row is None:
             raise HTTPException(status_code=400, detail="Вариант не найден")
+        if not row["is_published"]:
+            raise HTTPException(status_code=400, detail="Товар снят с продажи")
 
         limit = min(guest_cart.MAX_QTY, int(row["stock"]))
         if limit < 1:
@@ -496,6 +687,182 @@ def _add_user_item(conn, user_id: int, variant_id: int, qty: int) -> None:
             "DO UPDATE SET qty = EXCLUDED.qty",
             (user_id, variant_id, new_qty),
         )
+
+
+def _remove_user_item(conn, user_id: int, variant_id: int) -> None:
+    """Удалить позицию из корзины покупателя.
+
+    Удаление по ключу не смотрит на is_published: снятый с продажи товар
+    тоже должен убираться — иначе позиция навсегда блокирует оформление.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            "DELETE FROM cart_items "
+            "WHERE user_id = %s AND variant_id = %s",
+            (int(user_id), variant_id),
+        )
+
+
+def _set_user_item_quantity(
+    conn, user_id: int, variant_id: int, quantity: int
+) -> None:
+    """Установить точное количество доступной позиции корзины покупателя."""
+    if isinstance(quantity, bool) or not isinstance(quantity, int):
+        raise ValueError("количество должно быть целым числом")
+    if not 1 <= quantity <= guest_cart.MAX_QTY:
+        raise ValueError(
+            f"количество должно быть от 1 до {guest_cart.MAX_QTY}"
+        )
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT v.stock, p.is_published
+            FROM product_variants AS v
+            JOIN products AS p ON p.id = v.product_id
+            WHERE v.id = %s
+            FOR SHARE OF p
+            FOR UPDATE OF v
+            """,
+            (variant_id,),
+        )
+        variant = cur.fetchone()
+        if variant is None:
+            raise ValueError("Вариант не найден")
+        if not variant["is_published"]:
+            raise ValueError("Товар снят с продажи")
+        if quantity > variant["stock"]:
+            raise ValueError(f"Доступно не больше {variant['stock']} шт.")
+
+        cur.execute(
+            "UPDATE cart_items SET qty = %s "
+            "WHERE user_id = %s AND variant_id = %s",
+            (quantity, int(user_id), variant_id),
+        )
+        if cur.rowcount == 0:
+            raise ValueError("Позиция не найдена в корзине")
+
+
+@app.post("/cart/change", name="cart_change")
+def cart_change(
+    request: Request,
+    variant_id: int = Form(...),
+    quantity: int = Form(...),
+    _: None = Depends(security.require_csrf),
+):
+    """Установить точное количество; цена и сумма перечитываются на /cart."""
+    payload = _session_payload(request)
+    uid = payload.get("uid")
+
+    refreshed_token: str | None = None
+    try:
+        with connection() as conn:
+            if uid:
+                _set_user_item_quantity(conn, int(uid), variant_id, quantity)
+            else:
+                cart_id = guest_cart.find_guest_cart(conn, _guest_token(request))
+                if cart_id is None:
+                    raise ValueError("Гостевая корзина недоступна")
+                refreshed_token = guest_cart.set_quantity(
+                    conn, cart_id, variant_id, quantity
+                )
+    except ValueError as exc:
+        if _is_htmx(request):
+            with connection() as conn:
+                return _cart_partial_response(
+                    request,
+                    conn,
+                    uid,
+                    error=_localize_cart_error(_lang(request), exc),
+                )
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # HTMX обновляет только блок корзины и счётчик в шапке; обычная форма
+    # без JavaScript продолжает работать через redirect (PRG).
+    if _is_htmx(request):
+        with connection() as conn:
+            response = _cart_partial_response(
+                request,
+                conn,
+                uid,
+                token=refreshed_token or _guest_token(request),
+            )
+        if refreshed_token:
+            _set_cookie(
+                response,
+                guest_cart.GUEST_CART_COOKIE_NAME,
+                refreshed_token,
+                GUEST_CART_MAX_AGE,
+            )
+        return response
+
+    response = RedirectResponse("/cart", status_code=303)
+    if refreshed_token:
+        _set_cookie(
+            response,
+            guest_cart.GUEST_CART_COOKIE_NAME,
+            refreshed_token,
+            GUEST_CART_MAX_AGE,
+        )
+    return response
+
+
+@app.post("/cart/remove", name="cart_remove")
+def cart_remove(
+    request: Request,
+    variant_id: int = Form(...),
+    _: None = Depends(security.require_csrf),
+):
+    """Удалить позицию из корзины гостя или покупателя.
+
+    Одна форма на обе корзины: вошедший покупатель удаляет строку
+    cart_items, гость — guest_cart_items. Отсутствующая позиция не ошибка,
+    поэтому повторная отправка формы просто возвращает на /cart.
+    Гостевую корзину ищут через find_guest_cart: истёкший, подделанный или
+    уже слитый токен не должен заводить новую корзину на каждый DELETE —
+    иначе повторная отправка формы создавала бы пустые записи.
+    """
+    payload = _session_payload(request)
+    uid = payload.get("uid")
+
+    refreshed_token: str | None = None
+    with connection() as conn:
+        if uid:
+            _remove_user_item(conn, int(uid), variant_id)
+        else:
+            token = _guest_token(request)
+            cart_id = guest_cart.find_guest_cart(conn, token) if token else None
+            if cart_id is not None:
+                refreshed_token = guest_cart.remove_item(
+                    conn, cart_id, variant_id
+                )
+
+    if _is_htmx(request):
+        with connection() as conn:
+            response = _cart_partial_response(
+                request,
+                conn,
+                uid,
+                token=refreshed_token or _guest_token(request),
+            )
+        if refreshed_token:
+            _set_cookie(
+                response,
+                guest_cart.GUEST_CART_COOKIE_NAME,
+                refreshed_token,
+                GUEST_CART_MAX_AGE,
+            )
+        return response
+
+    response = RedirectResponse("/cart", status_code=303)
+    if refreshed_token:
+        _set_cookie(
+            response,
+            guest_cart.GUEST_CART_COOKIE_NAME,
+            refreshed_token,
+            GUEST_CART_MAX_AGE,
+        )
+    return response
 
 
 @app.get("/cart", name="cart_view")
@@ -524,8 +891,7 @@ def cart_view(request: Request):
                 rows = guest_cart.get_items(conn, cart_id)
 
         lines = _cart_lines(rows, lang)
-        total = sum((line["line_total"] for line in lines), Decimal("0"))
-        context = _cart_context(conn, uid, lines, total)
+        context = _cart_context(conn, uid, lines)
 
     response = _render(request, "cart.html", context)
     if new_token and new_token != _guest_token(request):
@@ -1111,10 +1477,12 @@ def _parse_optional_price(raw: str | None) -> Decimal | None:
 def _product_data(
     *,
     name: str,
+    name_en: str = "",
     sku: str,
     category: str,
     price: str,
     description: str,
+    description_en: str = "",
     brand: str,
     is_published: str | None,
     photo: str | None = None,
@@ -1132,10 +1500,12 @@ def _product_data(
 
     data = {
         "name": name,
+        "name_en": (name_en or "").strip() or None,
         "sku": sku,
         "category": category,
         "price": _parse_price(price),
         "description": (description or "").strip() or None,
+        "description_en": (description_en or "").strip() or None,
         "brand": (brand or "").strip() or None,
         "is_published": bool(is_published),
     }
@@ -1221,10 +1591,12 @@ def admin_products(request: Request, error: str | None = None):
 def admin_product_create(
     request: Request,
     name: str = Form(""),
+    name_en: str = Form(""),
     sku: str = Form(""),
     category: str = Form(""),
     price: str = Form(""),
     description: str = Form(""),
+    description_en: str = Form(""),
     brand: str = Form(""),
     is_published: str | None = Form(None),
     photo: UploadFile | None = File(None),
@@ -1233,10 +1605,12 @@ def admin_product_create(
     """Создать товар; загруженное фото приводится к WebP через photos."""
     form = {
         "name": name,
+        "name_en": name_en,
         "sku": sku,
         "category": category,
         "price": price,
         "description": description,
+        "description_en": description_en,
         "brand": brand,
         "is_published": bool(is_published),
     }
@@ -1253,10 +1627,12 @@ def admin_product_create(
                 )
             data = _product_data(
                 name=name,
+                name_en=name_en,
                 sku=sku,
                 category=category,
                 price=price,
                 description=description,
+                description_en=description_en,
                 brand=brand,
                 is_published=is_published,
                 photo=photo_name,
@@ -1277,10 +1653,12 @@ def admin_product_update(
     request: Request,
     product_id: int,
     name: str = Form(""),
+    name_en: str = Form(""),
     sku: str = Form(""),
     category: str = Form(""),
     price: str = Form(""),
     description: str = Form(""),
+    description_en: str = Form(""),
     brand: str = Form(""),
     is_published: str | None = Form(None),
     photo: UploadFile | None = File(None),
@@ -1289,10 +1667,12 @@ def admin_product_update(
     """Обновить товар; новое фото заменяет прежнее имя файла."""
     form = {
         "name": name,
+        "name_en": name_en,
         "sku": sku,
         "category": category,
         "price": price,
         "description": description,
+        "description_en": description_en,
         "brand": brand,
         "is_published": bool(is_published),
     }
@@ -1309,10 +1689,12 @@ def admin_product_update(
                 )
             data = _product_data(
                 name=name,
+                name_en=name_en,
                 sku=sku,
                 category=category,
                 price=price,
                 description=description,
+                description_en=description_en,
                 brand=brand,
                 is_published=is_published,
                 photo=photo_name,
@@ -1712,7 +2094,7 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
         # Подвал наследуется от base.html и вызывает t(): без него Jinja
         # упала бы на неопределённой функции вместо показа 404.
         lang = _lang(request)
-        return templates.TemplateResponse(
+        response = templates.TemplateResponse(
             request,
             "error.html",
             {
@@ -1723,6 +2105,8 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
             },
             status_code=404,
         )
+        response.headers["Content-Language"] = lang
+        return response
     return JSONResponse(
         {"detail": exc.detail},
         status_code=exc.status_code,

@@ -35,6 +35,11 @@
                value="{{ form.get('name', '') }}" required>
       </p>
       <p>
+        <label class="label" for="new-name-en">Название (EN)</label>
+        <input class="field" id="new-name-en" name="name_en" type="text"
+               value="{{ form.get('name_en', '') }}">
+      </p>
+      <p>
         <label class="label" for="new-sku">SKU</label>
         <input class="field" id="new-sku" name="sku" type="text"
                value="{{ form.get('sku', '') }}" required>
@@ -63,6 +68,11 @@
         <label class="label" for="new-description">Описание</label>
         <textarea class="field" id="new-description" name="description"
                   rows="3">{{ form.get('description', '') }}</textarea>
+      </p>
+      <p class="sm:col-span-2 lg:col-span-3">
+        <label class="label" for="new-description-en">Описание (EN)</label>
+        <textarea class="field" id="new-description-en" name="description_en"
+                  rows="3">{{ form.get('description_en', '') }}</textarea>
       </p>
       <p class="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
         <input class="h-[18px] w-[18px] accent-clay" id="new-published" name="is_published"
@@ -110,6 +120,11 @@
                    value="{{ product.name }}" required>
           </p>
           <p>
+            <label class="label" for="p{{ product.id }}-name-en">Название (EN)</label>
+            <input class="field" id="p{{ product.id }}-name-en" name="name_en" type="text"
+                   value="{{ product.name_en or '' }}">
+          </p>
+          <p>
             <label class="label" for="p{{ product.id }}-sku">SKU</label>
             <input class="field" id="p{{ product.id }}-sku" name="sku" type="text"
                    value="{{ product.sku }}" required>
@@ -138,6 +153,11 @@
             <label class="label" for="p{{ product.id }}-description">Описание</label>
             <textarea class="field" id="p{{ product.id }}-description" name="description"
                       rows="3">{{ product.description or '' }}</textarea>
+          </p>
+          <p class="sm:col-span-2 lg:col-span-3">
+            <label class="label" for="p{{ product.id }}-description-en">Описание (EN)</label>
+            <textarea class="field" id="p{{ product.id }}-description-en" name="description_en"
+                      rows="3">{{ product.description_en or '' }}</textarea>
           </p>
           <p class="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
             <input class="h-[18px] w-[18px] accent-clay" id="p{{ product.id }}-published"

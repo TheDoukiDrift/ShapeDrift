@@ -1,0 +1,11 @@
+{# Счётчик корзины в шапке. При обычном рендере вставляется в ссылку
+   /cart; в ответе HTMX приходит с hx-swap-oob="outerHTML" и заменяет
+   единственный элемент #cart-count без дополнительного запроса. #}
+{% set count = (cart_count if cart_count is defined and cart_count else 0) %}
+<span id="cart-count"
+      class="badge{% if not count %} hidden{% endif %}"
+      style="position:absolute; right:-0.35rem; top:-0.35rem; min-width:1.2rem; justify-content:center; padding:0 .3rem; background:var(--color-clay); border-color:var(--color-clay); color:var(--color-bark);"
+      {% if oob %}hx-swap-oob="outerHTML"{% endif %}>
+  <span class="sr-only">{{ t('cart.count_aria', count=count) }}</span>
+  <span aria-hidden="true">{{ count }}</span>
+</span>

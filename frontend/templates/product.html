@@ -3,12 +3,14 @@
 {% block title %}{{ product.name }} — ShapeDrift{% endblock %}
 
 {% block content %}
+{% set product_name = product.name_en if lang == 'en' and product.name_en else product.name %}
+{% set product_description = product.description_en if lang == 'en' and product.description_en else product.description %}
 <div class="wrap pt-6">
-  <nav aria-label="Хлебные крошки" class="font-mono text-xs text-ink-2">
+  <nav aria-label="{{ t('product.breadcrumbs') }}" class="font-mono text-xs text-ink-2">
     <p>
       <a class="transition-colors duration-150 hover:text-clay-text" href="/">{{ t('nav.catalog') }}</a>
       <span aria-hidden="true">/</span>
-      <span>{{ product.name }}</span>
+      <span>{{ product_name }}</span>
     </p>
   </nav>
 </div>
@@ -23,9 +25,9 @@
     {% if product.photo %}
     <img class="h-full w-full object-contain p-4"
          src="{{ photo_url(product.photo) }}"
-         alt="{{ product.name }} — {{ product.category }}, 3D-печать">
+         alt="{{ t('product.alt', name=product_name, category=product.category) }}">
     {% else %}
-    {% with label='Силуэт изделия «' ~ product.name ~ '»' %}
+    {% with label=t('product.silhouette', name=product_name) %}
     {% include "partials/placeholder.html" %}
     {% endwith %}
     {% endif %}
@@ -33,8 +35,8 @@
 
   <div class="flex flex-col gap-5">
     <div>
-      <p class="eyebrow">Готовое изделие · {{ product.category }}</p>
-      <h1 id="product-title" class="mt-2">{{ product.name }}</h1>
+      <p class="eyebrow">{{ t('product.ready') }} · {{ product.category }}</p>
+      <h1 id="product-title" class="mt-2">{{ product_name }}</h1>
       <p class="mt-2 text-sm text-ink-2">
         {% if product.brand %}{{ product.brand }} · {% endif %}SKU {{ product.sku }}
       </p>
@@ -44,46 +46,46 @@
       <span aria-live="polite"{% if first_variant %} x-text="price"{% endif %}>{{ (first_variant.effective_price if first_variant else product.price)|money }} ₽</span>
     </p>
 
-    {% if product.description %}
-    <p class="max-w-prose">{{ product.description }}</p>
+    {% if product_description %}
+    <p class="max-w-prose">{{ product_description }}</p>
     {% endif %}
 
     {% if first_variant %}
     <form method="post" action="/cart/add" class="panel grid gap-4 p-4 md:p-5"
-          aria-label="Добавить товар в корзину">
+          aria-label="{{ t('product.add_label') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
       <p>
-        <label class="label" for="variant_id">Материал и цвет</label>
+        <label class="label" for="variant_id">{{ t('product.material_color') }}</label>
         <select class="field" id="variant_id" name="variant_id" required
                 x-on:change="price = $event.target.selectedOptions[0].dataset.price">
           {% for variant in product.variants %}
           <option value="{{ variant.id }}"
                   data-price="{{ variant.effective_price|money }} ₽"
                   {% if not variant.available %}disabled{% endif %}>
-            {{ variant.label }} — {{ variant.effective_price|money }} ₽{% if not variant.available %} (нет в наличии){% endif %}
+            {{ variant.label }} — {{ variant.effective_price|money }} ₽{% if not variant.available %} {{ t('product.unavailable') }}{% endif %}
           </option>
           {% endfor %}
         </select>
-        <span class="hint">Цена в бирке меняется сразу при выборе варианта, без запроса к серверу.</span>
+        <span class="hint">{{ t('product.price_hint') }}</span>
       </p>
 
       <p>
-        <label class="label" for="qty">Количество</label>
+        <label class="label" for="qty">{{ t('product.quantity') }}</label>
         <input class="field max-w-28" id="qty" name="qty" type="number"
                min="1" max="99" value="1" step="1" required>
       </p>
 
       <p class="flex flex-wrap gap-2">
-        <button type="submit" class="btn btn--primary">В корзину</button>
-        <a class="btn btn--ghost" href="/cart">Корзина</a>
+        <button type="submit" class="btn btn--primary">{{ t('product.add') }}</button>
+        <a class="btn btn--ghost" href="/cart">{{ t('nav.cart') }}</a>
       </p>
     </form>
     {% else %}
     <div class="panel px-5 py-6">
-      <p class="font-heading text-lg font-bold">Нет доступных вариантов</p>
-      <p class="mt-2 text-ink-2">У товара пока нет вариантов «материал × цвет». Загляните позже.</p>
-      <p class="mt-4"><a class="btn btn--ghost" href="/">Вернуться в каталог</a></p>
+      <p class="font-heading text-lg font-bold">{{ t('product.no_variants') }}</p>
+      <p class="mt-2 text-ink-2">{{ t('product.no_variants_hint') }}</p>
+      <p class="mt-4"><a class="btn btn--ghost" href="/">{{ t('product.back_catalog') }}</a></p>
     </div>
     {% endif %}
   </div>

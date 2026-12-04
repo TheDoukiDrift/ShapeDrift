@@ -14,20 +14,50 @@ backend.security.sign_payload, поэтому подделанный или пр
 Контракт (имя — назначение):
 
     ensure_guest_cart(conn, token) -> (token, cart_id)
-        Вернуть действующую корзину из токена (запись есть в guest_carts и
-        expires_at > now()) или создать новую: INSERT в guest_carts,
-        подписать новый токен. Срок жизни — GUEST_CART_TTL (8 часов).
+        Вернуть действующую корзину из токена (запись есть в guest_carts,
+        expires_at > now() и корзина ещё не слита) или создать новую: INSERT
+        в guest_carts, подписать новый токен. Срок жизни — GUEST_CART_TTL
+        (8 часов). Слитая корзина действующей не считается: писать в неё
+        больше нельзя, поэтому посетитель получает новую пустую.
+    find_guest_cart(conn, token) -> str | None
+        Найти действующую (не истёкшую и не слитую) гостевую корзину по
+        токену, ничего не создавая. Нужна обработчикам, которые не должны
+        заводить корзину на неудачный запрос (например, /cart/remove).
     add_item(conn, cart_id, variant_id, qty) -> None
         Добавить вариант к гостевой корзине, сложив с уже лежащим
         количеством. Количество должно быть целым 1..99 и не превышать
-        остаток варианта; иначе ValueError.
+        остаток варианта; иначе ValueError. Скрытый товар
+        (products.is_published = FALSE) в корзину не добавляется. Слитая
+        корзина закрыта: GuestCartMerged, запись не выполняется.
     get_items(conn, cart_id) -> list[dict]
         Позиции корзины: variant_id, qty, действующая цена
         COALESCE(v.price, p.price), название товара и материал с цветом.
+        Скрытые товары тоже показываются (признак is_published), чтобы
+        покупатель видел, что именно мешает оформлению, и мог удалить
+        позицию через remove_item.
+    remove_item(conn, cart_id, variant_id) -> None
+        Удалить позицию гостевой корзины. Скрытый товар удаляется так же,
+        как обычный: иначе позиция осталась бы недоступной и неудаляемой.
+        Слитая корзина закрыта: удаление ничего не меняет.
     merge_on_login(conn, token, user_id) -> int
         Однократно перенести позиции в cart_items пользователя, складывая
         количества с лимитом min(99, stock), и пометить merged_user_id.
-        Возвращает число перенесённых позиций; повторный вызов — 0.
+        Скрытые товары не выбрасываются: они переносятся в корзину
+        покупателя, где видны как недоступные и могут быть удалены, поэтому
+        вход не теряет выбранное. Возвращает число перенесённых позиций;
+        повторный вызов — 0.
+
+Сериализация. Гостевая корзина меняется под блокировкой своей строки
+guest_carts: add_item, set_quantity и remove_item берут FOR UPDATE,
+merge_on_login — FOR UPDATE. Это сериализует изменение expiry и перенос.
+Поэтому добавление либо целиком попадает в перенос, либо
+получает GuestCartMerged: обработчик не заводит новую корзину (клиент уже
+вошёл, и позиция осела бы в корзине-сироте), а просит обновить страницу и
+повторить добавление. Проверка и запись в слитую корзину не расходятся.
+Остатки вариантов читаются с FOR UPDATE в порядке (p.id, variant_id) — том
+же, что и в shop.checkout, — поэтому перенос не пересекается с оформлением
+заказа и не образует взаимной блокировки: второй ждёт коммита первого и
+видит уже изменённый остаток.
 
 Функции только выполняют SQL и проверки; commit/rollback остаётся за
 вызывающим (backend.database.connection делает это на границе запроса).
@@ -59,6 +89,19 @@ GUEST_CART_TTL = 8 * 60 * 60
 # CHECK-констрейнтов guest_cart_items и cart_items.
 MAX_QTY = 99
 
+
+class GuestCartMerged(ValueError):
+    """Гостевая корзина уже перенесена в аккаунт: запись в неё запрещена.
+
+    Наследуется от ValueError, чтобы обработчики, ловящие ошибки ввода,
+    случайно не превращали это в 500. Отдельный класс нужен вызывающему:
+    на слитую корзину нельзя молча заводить новую. Запись в неё не
+    выполняется, а HTTP-обработчик отвечает 409 и просит обновить страницу
+    и повторить добавление: новая гостевая корзина осталась бы сиротой у
+    уже вошедшего покупателя.
+    """
+
+
 _ITEMS_SQL = """
 SELECT
     gci.variant_id,
@@ -67,6 +110,7 @@ SELECT
     p.id   AS product_id,
     p.name AS product_name,
     p.photo,
+    p.is_published,
     v.material,
     v.color
 FROM guest_cart_items AS gci
@@ -97,14 +141,72 @@ def _cart_id_from_token(token: str | None) -> uuid.UUID | None:
 
 
 def _guest_cart_is_alive(conn: Connection, cart_id: uuid.UUID) -> bool:
-    """Есть ли корзина в guest_carts и не истёк ли её срок."""
+    """Есть ли корзина в guest_carts, не истекла ли она и не слита ли.
+
+    Слитая корзина (merged_user_id не NULL) уже перенесена в аккаунт:
+    писать в неё нельзя, поэтому действующей она не считается.
+    """
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             "SELECT 1 AS alive FROM guest_carts "
-            "WHERE id = %s AND expires_at > now()",
+            "WHERE id = %s AND expires_at > now() AND merged_user_id IS NULL",
             (cart_id,),
         )
         return cur.fetchone() is not None
+
+
+def find_guest_cart(conn: Connection, token: str | None) -> str | None:
+    """Найти действующую гостевую корзину по токену, ничего не создавая.
+
+    Действующая — подпись и срок токена в порядке, строка guest_carts ещё
+    не истекла и не помечена merged_user_id. Любая причина отказа даёт None,
+    поэтому /cart/remove на просроченный или слитый токен просто ничего не
+    делает и не заводит новую корзину.
+    """
+    cart_id = _cart_id_from_token(token)
+    if cart_id is None:
+        return None
+    if not _guest_cart_is_alive(conn, cart_id):
+        return None
+    return str(cart_id)
+
+
+def _lock_guest_cart(
+    cur, cart_id: str, *, for_update: bool = False
+) -> dict[str, Any] | None:
+    """Прочитать строку guest_carts с блокировкой нужной силы.
+
+    Изменяющие операции берут ``FOR UPDATE`` сразу, чтобы не было upgrade
+    deadlock при продлении expires_at. После ожидания проверяются merged/expiry.
+    """
+    clause = "FOR UPDATE" if for_update else "FOR SHARE"
+    cur.execute(
+        f"SELECT merged_user_id FROM guest_carts WHERE id = %s {clause}",
+        (cart_id,),
+    )
+    row = cur.fetchone()
+    if row is not None:
+        cur.execute(
+            "SELECT expires_at > clock_timestamp() AS alive "
+            "FROM guest_carts WHERE id = %s",
+            (cart_id,),
+        )
+        row["alive"] = cur.fetchone()["alive"]
+    return row
+
+
+def _refresh_guest_cart(cur, cart_id: str) -> str:
+    """Продлить корзину от времени операции и вернуть обновлённую cookie."""
+    cur.execute(
+        "UPDATE guest_carts "
+        "SET expires_at = statement_timestamp() + (%s * INTERVAL '1 second') "
+        "WHERE id = %s RETURNING id",
+        (GUEST_CART_TTL, cart_id),
+    )
+    row = cur.fetchone()
+    if row is None:
+        raise ValueError("Гостевая корзина недоступна")
+    return sign_payload({GUEST_ID_KEY: str(cart_id)}, max_age=GUEST_CART_TTL)
 
 
 def ensure_guest_cart(
@@ -113,10 +215,10 @@ def ensure_guest_cart(
     """Вернуть действующую гостевую корзину или завести новую.
 
     Токен действителен, если подпись и срок в порядке, а запись guest_carts
-    с этим id ещё не истекла. Тогда возвращается тот же токен: браузер не
-    получает новую cookie на каждый запрос. В остальных случаях создаётся
-    новая корзина (id выдаёт gen_random_uuid в базе) и подписывается новый
-    токен.
+    с этим id ещё не истекла и не помечена merged_user_id. Тогда
+    возвращается тот же токен: браузер не получает новую cookie на каждый
+    запрос. В остальных случаях создаётся новая корзина (id выдаёт
+    gen_random_uuid в базе) и подписывается новый токен.
     """
     cart_id = _cart_id_from_token(token)
     if (
@@ -137,13 +239,21 @@ def ensure_guest_cart(
 
 def add_item(
     conn: Connection, cart_id: str, variant_id: int, qty: int
-) -> None:
+) -> str:
     """Добавить вариант в гостевую корзину, сложив с уже лежащим.
 
-    Проверки: количество — целое от 1 до MAX_QTY, вариант существует, а
-    суммарное количество не превышает остаток. Строка варианта читается
-    с FOR UPDATE, поэтому два одновременных добавления не могут вместе
-    превысить остаток. При нарушении — ValueError, запись не выполняется.
+    Проверки: количество — целое от 1 до MAX_QTY, вариант существует и его
+    товар опубликован, а суммарное количество не превышает остаток. Товар
+    читается с FOR SHARE, а строка варианта — с FOR UPDATE: два одновременных
+    добавления не могут вместе превысить остаток, и конкурентное
+    ``UPDATE products SET is_published = FALSE`` ждёт коммита, а не проходит
+    между проверкой и записью.
+    Первой берётся строка guest_carts с FOR UPDATE, чтобы продлить expiry
+    без upgrade deadlock. Если корзина уже слита
+    (merge_on_login держит FOR UPDATE), добавление ждёт коммита переноса и
+    затем получает GuestCartMerged вместо записи в закрытую корзину.
+    Блокировки берутся в порядке корзина → товар → вариант → позиция.
+    При нарушении — ValueError, запись не выполняется.
     """
     if isinstance(qty, bool) or not isinstance(qty, int):
         raise ValueError("количество должно быть целым числом")
@@ -151,13 +261,32 @@ def add_item(
         raise ValueError(f"количество должно быть от 1 до {MAX_QTY}")
 
     with conn.cursor(row_factory=dict_row) as cur:
+        cart = _lock_guest_cart(cur, cart_id, for_update=True)
+        if cart is None:
+            raise ValueError(f"гостевая корзина {cart_id} не найдена")
+        if cart["merged_user_id"] is not None:
+            raise GuestCartMerged(
+                "гостевая корзина уже перенесена в аккаунт"
+            )
+        if not cart["alive"]:
+            raise ValueError("Гостевая корзина истекла")
+
         cur.execute(
-            "SELECT stock FROM product_variants WHERE id = %s FOR UPDATE",
+            """
+            SELECT v.stock, p.is_published
+            FROM product_variants AS v
+            JOIN products AS p ON p.id = v.product_id
+            WHERE v.id = %s
+            FOR SHARE OF p
+            FOR UPDATE OF v
+            """,
             (variant_id,),
         )
         variant = cur.fetchone()
         if variant is None:
             raise ValueError(f"вариант {variant_id} не найден")
+        if not variant["is_published"]:
+            raise ValueError(f"вариант {variant_id}: товар снят с продажи")
         stock = variant["stock"]
 
         cur.execute(
@@ -183,6 +312,8 @@ def add_item(
             "DO UPDATE SET qty = EXCLUDED.qty",
             (cart_id, variant_id, new_qty),
         )
+        refreshed_token = _refresh_guest_cart(cur, cart_id)
+    return refreshed_token
 
 
 def get_items(conn: Connection, cart_id: str) -> list[dict[str, Any]]:
@@ -190,11 +321,88 @@ def get_items(conn: Connection, cart_id: str) -> list[dict[str, Any]]:
 
     Цена — COALESCE(v.price, p.price): если у варианта своей цены нет,
     берётся базовая цена товара. Порядок — по variant_id, чтобы страница
-    корзины не переставляла позиции между запросами.
+    корзины не переставляла позиции между запросами. Скрытые товары
+    возвращаются вместе с остальными: страница показывает их как
+    недоступные, а покупатель может удалить позицию.
     """
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(_ITEMS_SQL, (cart_id,))
         return [dict(row) for row in cur.fetchall()]
+
+
+def remove_item(conn: Connection, cart_id: str, variant_id: int) -> str | None:
+    """Удалить позицию гостевой корзины.
+
+    Удаление идёт по ключу (cart_id, variant_id), поэтому не зависит от
+    того, опубликован ли товар: недоступную позицию тоже нужно уметь
+    убрать. Отсутствующая строка — не ошибка (повторный запрос формы).
+    Слитая корзина закрыта: после merge_on_login удалять в ней нечего, и
+    запрос ничего не меняет. Строка guest_carts берётся с FOR UPDATE, чтобы
+    успешное удаление атомарно продлило срок и не пересеклось с переносом.
+    """
+    with conn.cursor(row_factory=dict_row) as cur:
+        cart = _lock_guest_cart(cur, cart_id, for_update=True)
+        if (
+            cart is None
+            or cart["merged_user_id"] is not None
+            or not cart["alive"]
+        ):
+            return None
+        cur.execute(
+            "DELETE FROM guest_cart_items "
+            "WHERE cart_id = %s AND variant_id = %s",
+            (cart_id, variant_id),
+        )
+        if cur.rowcount == 0:
+            return None
+        refreshed_token = _refresh_guest_cart(cur, cart_id)
+    return refreshed_token
+
+
+def set_quantity(
+    conn: Connection, cart_id: str, variant_id: int, quantity: int
+) -> str:
+    """Установить точное количество доступной позиции гостевой корзины."""
+    if isinstance(quantity, bool) or not isinstance(quantity, int):
+        raise ValueError("количество должно быть целым числом")
+    if not 1 <= quantity <= MAX_QTY:
+        raise ValueError(f"количество должно быть от 1 до {MAX_QTY}")
+
+    with conn.cursor(row_factory=dict_row) as cur:
+        cart = _lock_guest_cart(cur, cart_id, for_update=True)
+        if cart is None or cart["merged_user_id"] is not None:
+            raise ValueError("Гостевая корзина недоступна")
+        if not cart["alive"]:
+            raise ValueError("Гостевая корзина истекла")
+
+        cur.execute(
+            """
+            SELECT v.stock, p.is_published
+            FROM product_variants AS v
+            JOIN products AS p ON p.id = v.product_id
+            WHERE v.id = %s
+            FOR SHARE OF p
+            FOR UPDATE OF v
+            """,
+            (variant_id,),
+        )
+        variant = cur.fetchone()
+        if variant is None:
+            raise ValueError("Вариант не найден")
+        if not variant["is_published"]:
+            raise ValueError("Товар снят с продажи")
+        if quantity > variant["stock"]:
+            raise ValueError(f"Доступно не больше {variant['stock']} шт.")
+
+        cur.execute(
+            "UPDATE guest_cart_items SET qty = %s "
+            "WHERE cart_id = %s AND variant_id = %s",
+            (quantity, cart_id, variant_id),
+        )
+        if cur.rowcount == 0:
+            raise ValueError("Позиция не найдена в корзине")
+        refreshed_token = _refresh_guest_cart(cur, cart_id)
+    return refreshed_token
 
 
 def merge_on_login(
@@ -204,10 +412,27 @@ def merge_on_login(
 
     Позиции гостевой корзины складываются с уже имеющимися у покупателя;
     итог ограничен min(99, stock) варианта, а распроданные варианты
-    (stock = 0) не переносятся. После переноса ставится merged_user_id,
-    поэтому повторный вызов с тем же токеном возвращает 0 и ничего не
-    меняет — даже если вход был повторён из двух вкладок: строка
-    guest_carts читается с FOR UPDATE, и второй вызов ждёт первого.
+    (stock = 0) не переносятся. Скрытые товары, наоборот, переносятся:
+    вход не должен терять выбранное, а в корзине покупателя такая позиция
+    видна как недоступная и удаляется через remove_item. Строки товаров
+    читаются с FOR SHARE, поэтому конкурентное изменение is_published
+    ждёт коммита переноса, и решение о переносе не расходится с данными.
+
+    Порядок блокировок: guest_carts (FOR UPDATE) → товары (FOR SHARE, по
+    p.id) → варианты (FOR UPDATE, по p.id и variant_id) → cart_items.
+    Корзина блокируется первой, поэтому add_item и remove_item (FOR SHARE)
+    ждут переноса и после него видят merged_user_id, а не пишут в закрытую
+    корзину. Варианты блокируются до чтения остатка — тем же FOR UPDATE и в
+    том же порядке, что и shop.checkout, — поэтому одновременный заказ не
+    уменьшит остаток между проверкой и записью, а количество из гостевой
+    корзины не потеряется. Уже лежащее количество покупателя при переносе
+    не уменьшается: если остаток стал меньше корзины, сохраняется текущее
+    количество, а не урезается молча.
+
+    После переноса ставится merged_user_id, поэтому повторный вызов с тем
+    же токеном возвращает 0 и ничего не меняет — даже если вход был
+    повторён из двух вкладок: строка guest_carts читается с FOR UPDATE,
+    и второй вызов ждёт первого.
 
     Возвращает число перенесённых позиций (0 — если корзины нет, срок
     истёк или она уже слита).
@@ -217,21 +442,51 @@ def merge_on_login(
         return 0
 
     with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            "SELECT merged_user_id FROM guest_carts WHERE id = %s FOR UPDATE",
-            (cart_id,),
-        )
-        cart = cur.fetchone()
-        if cart is None or cart["merged_user_id"] is not None:
+        cart = _lock_guest_cart(cur, str(cart_id), for_update=True)
+        if (
+            cart is None
+            or cart["merged_user_id"] is not None
+            or not cart["alive"]
+        ):
             return 0
 
+        # Товары — FOR SHARE в порядке p.id: скрытие товара ждёт коммита
+        # переноса. Варианты — FOR UPDATE в порядке (p.id, variant_id), как
+        # в shop.checkout: остаток читается уже под блокировкой, поэтому
+        # незавершённый заказ не изменит его между проверкой и записью в
+        # cart_items, и встречный порядок блокировок не даёт deadlock.
+        cur.execute(
+            "SELECT p.id "
+            "FROM guest_cart_items AS gci "
+            "JOIN product_variants AS v ON v.id = gci.variant_id "
+            "JOIN products AS p ON p.id = v.product_id "
+            "WHERE gci.cart_id = %s "
+            "ORDER BY p.id "
+            "FOR SHARE OF p",
+            (cart_id,),
+        )
+        cur.fetchall()
+
+        cur.execute(
+            "SELECT v.id "
+            "FROM guest_cart_items AS gci "
+            "JOIN product_variants AS v ON v.id = gci.variant_id "
+            "JOIN products AS p ON p.id = v.product_id "
+            "WHERE gci.cart_id = %s "
+            "ORDER BY p.id, v.id "
+            "FOR UPDATE OF v",
+            (cart_id,),
+        )
+        cur.fetchall()
+
+        # Строка guest_carts держится FOR UPDATE, поэтому позиции ниже
+        # зафиксированы: add_item и remove_item ждут коммита переноса.
         cur.execute(
             "SELECT gci.variant_id, gci.qty, v.stock "
             "FROM guest_cart_items AS gci "
             "JOIN product_variants AS v ON v.id = gci.variant_id "
             "WHERE gci.cart_id = %s "
-            "ORDER BY gci.variant_id "
-            "FOR UPDATE OF gci",
+            "ORDER BY gci.variant_id",
             (cart_id,),
         )
         guest_items = cur.fetchall()
@@ -240,7 +495,7 @@ def merge_on_login(
         for item in guest_items:
             limit = min(MAX_QTY, item["stock"])
             if limit < 1:
-                # Распроданный вариант в корзине иметь нельзя: qty >= 1.
+                # Распроданный вариант в корзину иметь нельзя: qty >= 1.
                 continue
 
             cur.execute(
@@ -251,7 +506,10 @@ def merge_on_login(
             existing = cur.fetchone()
             current_qty = existing["qty"] if existing else 0
 
-            new_qty = min(current_qty + item["qty"], limit)
+            # current_qty может быть больше остатка, если склад уменьшили
+            # после того, как покупатель набрал корзину. Перенос не должен
+            # урезать уже выбранное: max() сохраняет текущее количество.
+            new_qty = max(current_qty, min(current_qty + item["qty"], limit))
 
             cur.execute(
                 "INSERT INTO cart_items (user_id, variant_id, qty) "

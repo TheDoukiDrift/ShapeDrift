@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" data-theme="light" data-theme-mode="system">
+<html lang="{{ lang }}" data-theme="light" data-theme-mode="system">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -32,67 +32,79 @@
   {% block head %}{% endblock %}
 </head>
 <body class="flex min-h-dvh flex-col">
-  <a class="skip" href="#main">К содержимому</a>
+  <a class="skip" href="#main">{{ t('a11y.skip') }}</a>
 
   {# Шапка: тёмная плашка с диагональным нижним срезом, не инвертируется темой (§6.1). #}
-  <header class="sticky top-0 z-40 cut-b border-b border-border bg-bark-panel text-[#E3E4DE]">
+  <header class="sticky top-0 z-40 border-b border-border text-[#E3E4DE]">
+    <div class="absolute inset-0 pointer-events-none cut-b bg-bark-panel" aria-hidden="true"></div>
     <div class="wrap relative flex h-14 items-center justify-between gap-3 md:h-16">
       {% with logo_href='/' %}{% include "partials/logo.html" %}{% endwith %}
 
-      <nav hx-boost="true" class="hidden items-center gap-6 text-sm lg:flex" aria-label="Основная навигация">
-        <a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/">Каталог</a>
-        <a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/stl">Печать по STL</a>
-        <a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/orders">Мои заказы</a>
+      <nav hx-boost="true" class="hidden items-center gap-6 text-sm lg:flex" aria-label="{{ t('nav.main') }}">
+        <a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/">{{ t('nav.catalog') }}</a>
+        <a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/stl">{{ t('nav.stl') }}</a>
+        <a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/orders">{{ t('nav.orders') }}</a>
       </nav>
 
       <div class="flex items-center gap-1 sm:gap-2">
-        <div class="hidden border border-border sm:flex" role="group" aria-label="Тема оформления">
+        <form method="post" action="/language" class="hidden items-center gap-1 sm:flex" aria-label="{{ t('common.language') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="theme-btn" type="submit" name="lang" value="ru" {% if lang == 'ru' %}aria-current="true"{% endif %}>RU</button>
+          <button class="theme-btn" type="submit" name="lang" value="en" {% if lang == 'en' %}aria-current="true"{% endif %}>EN</button>
+        </form>
+        <div class="hidden border border-border sm:flex" role="group" aria-label="{{ t('theme.label') }}">
           <button type="button" class="theme-btn" data-theme-set="light"
-                  aria-pressed="false" title="Светлая тема">Свет</button>
+                  aria-pressed="false" title="{{ t('theme.light') }}">{{ t('theme.light_short') }}</button>
           <button type="button" class="theme-btn border-x border-border" data-theme-set="dark"
-                  aria-pressed="false" title="Тёмная тема">Тьма</button>
+                  aria-pressed="false" title="{{ t('theme.dark') }}">{{ t('theme.dark_short') }}</button>
           <button type="button" class="theme-btn" data-theme-set="system"
-                  aria-pressed="true" title="Системная тема">Авто</button>
+                  aria-pressed="true" title="{{ t('theme.system') }}">{{ t('theme.system_short') }}</button>
         </div>
 
-        <a class="flex h-11 w-11 items-center justify-center text-[#E3E4DE] transition-colors duration-150 hover:bg-clay-hover hover:text-[#241512]"
-           href="/cart" aria-label="Корзина">
+        <a class="relative flex h-11 w-11 items-center justify-center text-[#E3E4DE] transition-colors duration-150 hover:bg-clay-hover hover:text-[#241512]"
+           href="/cart" aria-label="{{ t('nav.cart') }}">
           <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                stroke-width="1.7" stroke-linecap="square" aria-hidden="true" focusable="false">
             <path d="M2 3h3l2.6 11.2h10.1L20 7H6.2"/>
             <path d="M9.5 20.2a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4Z"/>
             <path d="M17.5 20.2a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4Z"/>
           </svg>
+          {% include "partials/cart_count.html" %}
         </a>
 
         <a class="hidden px-2 py-2 text-sm text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092] sm:inline-block"
-           href="/login">Войти</a>
+           href="/login">{{ t('nav.login') }}</a>
 
         <details class="nav-details lg:hidden">
-          <summary aria-label="Открыть меню">
+          <summary aria-label="{{ t('nav.open_menu') }}">
             <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                  stroke-width="1.7" stroke-linecap="square" aria-hidden="true" focusable="false">
               <path d="M4 7h16M4 12h16M4 17h16"/>
             </svg>
           </summary>
           <div class="absolute inset-x-0 top-full border-b border-border bg-bark-panel p-3">
-            <nav hx-boost="true" aria-label="Мобильная навигация">
+            <nav hx-boost="true" aria-label="{{ t('nav.mobile') }}">
               <ul class="flex flex-col">
-                <li><a class="flex min-h-12 items-center border-b border-border/60 px-2 text-sm hover:text-[#D9A092]" href="/">Каталог</a></li>
-                <li><a class="flex min-h-12 items-center border-b border-border/60 px-2 text-sm hover:text-[#D9A092]" href="/stl">Печать по STL</a></li>
-                <li><a class="flex min-h-12 items-center border-b border-border/60 px-2 text-sm hover:text-[#D9A092]" href="/orders">Мои заказы</a></li>
-                <li><a class="flex min-h-12 items-center border-b border-border/60 px-2 text-sm hover:text-[#D9A092]" href="/cart">Корзина</a></li>
-                <li><a class="flex min-h-12 items-center px-2 text-sm hover:text-[#D9A092]" href="/login">Войти</a></li>
+                <li><a class="flex min-h-12 items-center border-b border-border/60 px-2 text-sm hover:text-[#D9A092]" href="/">{{ t('nav.catalog') }}</a></li>
+                <li><a class="flex min-h-12 items-center border-b border-border/60 px-2 text-sm hover:text-[#D9A092]" href="/stl">{{ t('nav.stl') }}</a></li>
+                <li><a class="flex min-h-12 items-center border-b border-border/60 px-2 text-sm hover:text-[#D9A092]" href="/orders">{{ t('nav.orders') }}</a></li>
+                <li><a class="flex min-h-12 items-center border-b border-border/60 px-2 text-sm hover:text-[#D9A092]" href="/cart">{{ t('nav.cart') }}</a></li>
+                <li><a class="flex min-h-12 items-center px-2 text-sm hover:text-[#D9A092]" href="/login">{{ t('nav.login') }}</a></li>
               </ul>
             </nav>
-            <div class="mt-3 flex border border-border sm:hidden" role="group" aria-label="Тема оформления (меню)">
+            <div class="mt-3 flex border border-border sm:hidden" role="group" aria-label="{{ t('theme.menu_label') }}">
               <button type="button" class="theme-btn flex-1" data-theme-set="light"
-                      aria-pressed="false">Свет</button>
+                      aria-pressed="false">{{ t('theme.light_short') }}</button>
               <button type="button" class="theme-btn flex-1 border-x border-border" data-theme-set="dark"
-                      aria-pressed="false">Тьма</button>
+                      aria-pressed="false">{{ t('theme.dark_short') }}</button>
               <button type="button" class="theme-btn flex-1" data-theme-set="system"
-                      aria-pressed="true">Авто</button>
+                      aria-pressed="true">{{ t('theme.system_short') }}</button>
             </div>
+            <form method="post" action="/language" class="mt-3 flex items-center gap-2 sm:hidden" aria-label="{{ t('common.language') }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="theme-btn" type="submit" name="lang" value="ru" {% if lang == 'ru' %}aria-current="true"{% endif %}>RU</button>
+              <button class="theme-btn" type="submit" name="lang" value="en" {% if lang == 'en' %}aria-current="true"{% endif %}>EN</button>
+            </form>
           </div>
         </details>
       </div>
@@ -109,14 +121,13 @@
       <div>
         {% with logo_href='/' %}{% include "partials/logo.html" %}{% endwith %}
         <p class="mt-3 max-w-sm text-sm text-[#E3E4DE]/75">
-          Мастерская 3D-печати в Риге: печать по STL-файлам и готовые изделия.
-          PLA, PETG, ABS, слой 0,2 мм.
+          {{ t('footer.description') }}
         </p>
       </div>
-      <nav hx-boost="true" aria-label="Навигация в подвале">
+      <nav hx-boost="true" aria-label="{{ t('footer.navigation') }}">
         <div class="grid gap-8 sm:grid-cols-2">
           <div>
-            <p class="eyebrow text-[#E3E4DE]/70">Магазин</p>
+            <p class="eyebrow text-[#E3E4DE]/70">{{ t('footer.shop') }}</p>
             <ul class="mt-3 grid gap-2 text-sm">
               <li><a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/">{{ t('nav.catalog') }}</a></li>
               <li><a class="text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092]" href="/cart">{{ t('nav.cart') }}</a></li>
@@ -140,8 +151,8 @@
     </div>
     <div class="border-t border-border">
       <div class="wrap flex flex-col gap-1 py-4 text-xs text-[#E3E4DE]/70 sm:flex-row sm:items-center sm:justify-between">
-        <p>© ShapeDrift 2026 · 3D-печать по вашим моделям · Рига</p>
-        <p class="font-mono">Секция витрины · этаж 1</p>
+        <p>{{ t('footer.copyright') }}</p>
+        <p class="font-mono">{{ t('footer.section') }}</p>
       </div>
     </div>
   </footer>

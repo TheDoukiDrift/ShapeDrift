@@ -5,19 +5,18 @@
 {% block content %}
   {# Этаж 1: витрина. Герой-секция короткая, рельса — в свободном поле под ней. #}
   <section class="wrap pt-8 md:pt-12" aria-labelledby="catalog-title">
-    <p class="eyebrow">3D-печать · Рига · отправка по ЕС</p>
+    <p class="eyebrow">{{ t('catalog.eyebrow') }}</p>
     <div class="mt-3 flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
       <div class="max-w-2xl">
         <h1 id="catalog-title">{{ t('catalog.title') }}</h1>
         <p class="mt-3 text-ink-2">
-          Мастерская 3D-печати: готовые изделия и печать по вашим моделям.
-          PLA, PETG и ABS, слой 0,2 мм, срок от двух дней.
+          {{ t('catalog.intro') }}
         </p>
       </div>
       <ul class="flex flex-wrap gap-x-6 gap-y-2 font-mono text-xs text-ink-2">
-        <li>Слой 0,2 мм</li>
-        <li>Точность ±0,3 мм</li>
-        <li>Печать под заказ 2–4 дня</li>
+        <li>{{ t('catalog.layer') }}</li>
+        <li>{{ t('catalog.accuracy') }}</li>
+        <li>{{ t('catalog.made_to_order') }}</li>
       </ul>
     </div>
   </section>
@@ -27,7 +26,7 @@
   </div>
 
   <section class="wrap pt-8" aria-labelledby="filters-title">
-    <h2 id="filters-title" class="sr-only">Поиск и фильтры каталога</h2>
+    <h2 id="filters-title" class="sr-only">{{ t('catalog.filters') }}</h2>
 
     <form class="panel grid gap-4 p-4 sm:grid-cols-2 md:p-5 lg:grid-cols-[minmax(0,2fr)_repeat(2,minmax(0,1fr))_auto] lg:items-end"
           method="get" action="/" role="search" aria-labelledby="filters-title">
@@ -36,43 +35,43 @@
         <input class="field" id="q" name="q" type="search" value="{{ q }}" autocomplete="off">
       </p>
       <p>
-        <label class="label" for="category">Категория</label>
+        <label class="label" for="category">{{ t('catalog.category') }}</label>
         <select class="field" id="category" name="category">
-          <option value="">Все категории</option>
+          <option value="">{{ t('catalog.all_categories') }}</option>
           {% for item in filters.categories %}
           <option value="{{ item }}"{% if item == category %} selected{% endif %}>{{ item }}</option>
           {% endfor %}
         </select>
       </p>
       <p>
-        <label class="label" for="material">Материал</label>
+        <label class="label" for="material">{{ t('catalog.material') }}</label>
         <select class="field" id="material" name="material">
-          <option value="">Все материалы</option>
+          <option value="">{{ t('catalog.all_materials') }}</option>
           {% for item in filters.materials %}
           <option value="{{ item }}"{% if item == material %} selected{% endif %}>{{ item }}</option>
           {% endfor %}
         </select>
       </p>
       <p class="flex flex-wrap gap-2 sm:col-span-2 lg:col-span-1">
-        <button type="submit" class="btn btn--primary">Показать</button>
-        <a class="btn btn--ghost" href="/">Сбросить</a>
+        <button type="submit" class="btn btn--primary">{{ t('catalog.show') }}</button>
+        <a class="btn btn--ghost" href="/">{{ t('catalog.reset') }}</a>
       </p>
     </form>
   </section>
 
   <section class="wrap pt-8" aria-labelledby="results-title">
-    <h2 id="results-title" class="sr-only">Товары</h2>
+    <h2 id="results-title" class="sr-only">{{ t('catalog.products') }}</h2>
 
     {% if db_error %}
     <div class="panel form-error mb-6" role="alert">
-      Каталог временно недоступен: нет связи с базой данных. Попробуйте обновить страницу.
+      {{ t('catalog.unavailable') }}
     </div>
     {% else %}
     <div class="mb-6 flex flex-wrap items-baseline justify-between gap-2 border-b border-border pb-3">
       <p class="font-mono text-xs text-ink-2">{{ t('catalog.results_count', count=count) }}</p>
       {% if q or category or material %}
       <p class="font-mono text-xs text-ink-2">
-        Подбор{% if q %}: «{{ q }}»{% endif %}
+        {{ t('catalog.selection') }}{% if q %}: «{{ q }}»{% endif %}
       </p>
       {% endif %}
     </div>
@@ -80,6 +79,7 @@
     {% if products %}
     <ul class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
       {% for product in products %}
+      {% set product_name = product.name_en if lang == 'en' and product.name_en else product.name %}
       <li>
         <a class="panel cut lift sweep group flex h-full flex-col hover:text-ink"
            href="/products/{{ product.id }}">
@@ -87,17 +87,17 @@
             {% if product.photo %}
             <img class="h-full w-full object-contain p-4"
                  src="{{ photo_url(product.photo) }}"
-                 alt="{{ product.name }} — {{ product.category }}, 3D-печать"
+                 alt="{{ t('catalog.product_alt', name=product_name, category=product.category) }}"
                  loading="lazy" width="600" height="750">
             {% else %}
-            {% with label='Силуэт изделия «' ~ product.name ~ '»' %}
+            {% with label=t('catalog.product_silhouette', name=product_name) %}
             {% include "partials/placeholder.html" %}
             {% endwith %}
             {% endif %}
           </div>
 
           <div class="flex flex-1 flex-col gap-2 border-t border-border p-4">
-            <h2 class="text-[1.05rem] font-semibold leading-snug">{{ product.name }}</h2>
+            <h2 class="text-[1.05rem] font-semibold leading-snug">{{ product_name }}</h2>
 
             <p class="text-sm text-ink-2">
               {{ product.category }}{% if product.brand %} · {{ product.brand }}{% endif %}
@@ -115,7 +115,7 @@
                 {% if product.price_min == product.price_max %}
                 {{ product.price_min|money }} ₽
                 {% else %}
-                от {{ product.price_min|money }} ₽
+                {{ t('catalog.price_from') }} {{ product.price_min|money }} ₽
                 {% endif %}
               </p>
               <span class="font-mono text-xs text-ink-2">SKU {{ product.sku }}</span>
@@ -127,12 +127,12 @@
     </ul>
     {% else %}
     <div class="panel cut px-5 py-10">
-      <p class="font-heading text-xl font-bold">Пусто</p>
+      <p class="font-heading text-xl font-bold">{{ t('catalog.empty_heading') }}</p>
       <p class="mt-2 max-w-xl text-ink-2">
-        {{ t('catalog.empty') }} Попробуйте снять фильтры или посмотреть все изделия.
+        {{ t('catalog.empty') }} {{ t('catalog.empty_hint') }}
       </p>
       <p class="mt-5">
-        <a class="btn btn--primary" href="/">Показать всё</a>
+        <a class="btn btn--primary" href="/">{{ t('catalog.show_all') }}</a>
       </p>
     </div>
     {% endif %}
