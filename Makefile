@@ -11,7 +11,7 @@ HOST     ?= 127.0.0.1
 PORT     ?= 8000
 
 .PHONY: help venv install env assets db db-create run dev test test-db shell \
-        compose-up compose-down compose-logs clean check
+        compose-up compose-schema compose-down compose-logs clean check
 
 help: ## Показать список целей
 	@printf '\nShapeDrift — учебный магазин 3D-печати\n\n'
@@ -65,8 +65,13 @@ test-db: db ## Прогнать тесты при подготовленной �
 shell: ## Открыть оболочку с python315, postgresql_18 и redis
 	nix-shell shell.nix
 
-compose-up: ## Поднять web, db и pgAdmin через podman-compose
+compose-up: ## Поднять web, db и pgAdmin и применить схему
 	$(COMPOSE) up -d --build
+	$(COMPOSE) exec -T db sh -c 'until pg_isready -U postgres -d shapedrift >/dev/null 2>&1; do sleep 1; done'
+	$(COMPOSE) exec -T web python scripts/init_db.py
+
+compose-schema: ## Применить схему к уже запущенной базе
+	$(COMPOSE) exec -T web python scripts/init_db.py
 
 compose-down: ## Остановить контейнеры (тома сохраняются)
 	$(COMPOSE) down
