@@ -28,6 +28,9 @@ refs/
 # Документация (в репозитории остаётся только docs/README.md)
 docs/*
 !docs/README.md
+!docs/Диаграммы.drawio
+!docs/Отчёт_УП02_Порубов_КЮ.docx
+!docs/Отчёт_УП02_Порубов_КЮ.pdf
 
 # Дампы БД и бэкапы
 *.dump
@@ -38,3 +41,4 @@ docs/*
 .DS_Store
 *.swp
 .playwright-mcp/
+Pract.zip
