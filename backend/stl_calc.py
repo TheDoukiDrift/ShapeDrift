@@ -33,6 +33,9 @@ import trimesh
 # Ограничение размера загружаемого файла: 20 МиБ. Проверяется до разбора,
 # чтобы не тратить память на многомегабайтные «модели».
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+BED_MM = 200
+MIN_SCALE_PERCENT = 1
+MAX_SCALE_PERCENT = 1000
 
 # Материалы: плотность в г/см³ и тариф в рублях за грамм. Тарифы — условные
 # значения для услуги печати, их можно менять без правки логики расчёта.
@@ -170,7 +173,9 @@ def estimate_print(
     material: str = "PLA",
     layer_height: float = 0.2,
     infill: float = 0.15,
-    bed_mm: tuple[int, int, int] = (200, 200, 200),
+    bed_mm: tuple[int, int, int] = (BED_MM, BED_MM, BED_MM),
+    *,
+    scale_percent: int = 100,
 ) -> dict:
     """Оценить вес, время и цену печати STL-модели.
 
@@ -193,7 +198,9 @@ def estimate_print(
     ``{"ok": False, "error": "..."}``.
     """
     try:
-        return _estimate(data, material, layer_height, infill, bed_mm)
+        if type(scale_percent) is not int or not MIN_SCALE_PERCENT <= scale_percent <= MAX_SCALE_PERCENT:
+            raise ValueError(f"Масштаб должен быть целым числом от {MIN_SCALE_PERCENT} до {MAX_SCALE_PERCENT} %")
+        return _estimate(data, material, layer_height, infill, bed_mm, scale_percent)
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
     except Exception:  # noqa: BLE001 — контракт: наружу без исключений
@@ -209,6 +216,7 @@ def _estimate(
     layer_height: float,
     infill: float,
     bed_mm: tuple[int, int, int],
+    scale_percent: int,
 ) -> dict:
     """Внутренняя реализация estimate_print без перехвата исключений."""
     material_key = _validate_input(data, material, layer_height, infill, bed_mm)
@@ -217,8 +225,11 @@ def _estimate(
 
     mesh, facet_count = _parse_stl(data)
 
-    dimensions = tuple(float(value) for value in mesh.extents)
-    volume_mm3 = abs(float(mesh.volume))
+    scale = scale_percent / 100
+    dimensions = tuple(float(value) * scale for value in mesh.extents)
+    if not all(math.isfinite(value) and value > 0 for value in dimensions):
+        raise ValueError("Не удалось вычислить габариты модели")
+    volume_mm3 = abs(float(mesh.volume)) * scale**3
     if not math.isfinite(volume_mm3) or volume_mm3 <= 0:
         raise ValueError("Не удалось вычислить объём модели: геометрия вырождена")
 
@@ -250,6 +261,7 @@ def _estimate(
         "facet_count": facet_count,
         "watertight": watertight,
         "estimate": True,
+        "scale_percent": scale_percent,
     }
 
     if not watertight:
@@ -265,6 +277,7 @@ def _estimate(
         )
         if value > limit
     ]
+    result["fits_bed"] = not overflow
     if overflow:
         result["warnings"].append(
             "Деталь больше стола по осям "

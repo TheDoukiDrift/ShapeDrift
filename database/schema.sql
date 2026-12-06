@@ -233,6 +233,29 @@ COMMENT ON COLUMN order_items.variant_label IS 'Подпись варианта 
 COMMENT ON COLUMN order_items.photo IS 'Фото изделия на момент оформления, NULL — фото не было';
 COMMENT ON COLUMN order_items.price IS 'Цена одной штуки в рублях с учётом цены варианта';
 
+-- Индивидуальная печать не расходует товарный остаток. При оформлении меняется
+-- только владелец строки, без копирования файла и без пересчёта цены.
+CREATE TABLE IF NOT EXISTS stl_prints (
+    id             BIGINT        GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    guest_cart_id  UUID          REFERENCES guest_carts (id) ON DELETE CASCADE,
+    user_id        BIGINT        REFERENCES users (id) ON DELETE CASCADE,
+    order_id       BIGINT        REFERENCES orders (id) ON DELETE CASCADE,
+    filename       TEXT          NOT NULL,
+    material       TEXT          NOT NULL,
+    scale_percent  INTEGER       NOT NULL CHECK (scale_percent BETWEEN 1 AND 1000),
+    -- Те же диапазоны, что проверяет backend.stl_calc._validate_input.
+    layer_height   NUMERIC       NOT NULL CHECK (layer_height BETWEEN 0.05 AND 0.8),
+    infill         NUMERIC       NOT NULL CHECK (infill BETWEEN 0 AND 1),
+    dimensions_mm  JSONB         NOT NULL,
+    price          NUMERIC(12,2) NOT NULL CHECK (price > 0),
+    data           BYTEA         NOT NULL CHECK (octet_length(data) BETWEEN 1 AND 20971520),
+
+    CONSTRAINT stl_prints_one_owner CHECK (num_nonnulls(guest_cart_id, user_id, order_id) = 1)
+);
+CREATE INDEX IF NOT EXISTS stl_prints_guest_idx ON stl_prints (guest_cart_id) WHERE guest_cart_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS stl_prints_user_idx ON stl_prints (user_id) WHERE user_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS stl_prints_order_idx ON stl_prints (order_id) WHERE order_id IS NOT NULL;
+
 
 -- -----------------------------------------------------------------------------
 -- 9. points_ledger — история баллов

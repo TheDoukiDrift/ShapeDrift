@@ -75,6 +75,7 @@ from typing import Any
 from psycopg import Connection
 from psycopg.rows import dict_row
 
+from backend import stl_orders
 from backend.security import read_payload, sign_payload
 
 # Имя cookie и ключ поля в подписанном словаре. Cookie ставит обработчик
@@ -235,6 +236,27 @@ def ensure_guest_cart(
     cart_id = row["id"]
     new_token = sign_payload({GUEST_ID_KEY: str(cart_id)}, max_age=GUEST_CART_TTL)
     return new_token, str(cart_id)
+
+
+def add_stl(conn: Connection, cart_id: str, **print_data) -> tuple[int, str]:
+    with conn.cursor(row_factory=dict_row) as cur:
+        cart = _lock_guest_cart(cur, cart_id, for_update=True)
+        if cart and cart["merged_user_id"] is not None:
+            raise GuestCartMerged("Гостевая корзина уже перенесена. Обновите страницу.")
+        if not cart or not cart["alive"]:
+            raise ValueError("Гостевая корзина недоступна")
+        print_id = stl_orders.add(conn, cart_id=cart_id, **print_data)
+        return print_id, _refresh_guest_cart(cur, cart_id)
+
+
+def remove_stl(conn: Connection, cart_id: str, print_id: int) -> str | None:
+    with conn.cursor(row_factory=dict_row) as cur:
+        cart = _lock_guest_cart(cur, cart_id, for_update=True)
+        if not cart or not cart["alive"] or cart["merged_user_id"] is not None:
+            return None
+        if not stl_orders.remove(conn, print_id, cart_id=cart_id):
+            return None
+        return _refresh_guest_cart(cur, cart_id)
 
 
 def add_item(
@@ -537,6 +559,13 @@ def merge_on_login(
             )
             moved += 1
 
+        # Как и checkout, блокируем покупателя после товарных вариантов.
+        stl_orders.lock_user(conn, user_id)
+        cur.execute(
+            "UPDATE stl_prints SET guest_cart_id = NULL, user_id = %s "
+            "WHERE guest_cart_id = %s",
+            (user_id, cart_id),
+        )
         cur.execute(
             "UPDATE guest_carts SET merged_user_id = %s WHERE id = %s",
             (user_id, cart_id),

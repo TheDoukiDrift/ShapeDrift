@@ -60,6 +60,27 @@ def test_time_and_price_are_positive() -> None:
     assert result["price_rub"] > 0
 
 
+def test_scale_changes_dimensions_and_cubic_volume() -> None:
+    data = trimesh.creation.box(extents=(40, 30, 20)).export(file_type="stl")
+    result = stl_calc.estimate_print(data, scale_percent=50)
+    assert result["dimensions_mm"] == {"x": 20, "y": 15, "z": 10}
+    assert result["volume_cm3"] == 3
+    assert result["fits_bed"] is True
+    assert result["price_rub"] < stl_calc.estimate_print(data)["price_rub"]
+    assert stl_calc.estimate_print(data, scale_percent=100) == stl_calc.estimate_print(data)
+
+
+@pytest.mark.parametrize("scale", [0, 1001, float("nan"), 50.5])
+def test_invalid_scale_is_rejected(scale) -> None:
+    assert stl_calc.estimate_print(_cube_stl(), scale_percent=scale)["ok"] is False
+
+
+def test_scaled_bed_overflow_can_still_be_estimated() -> None:
+    result = stl_calc.estimate_print(_cube_stl(120), scale_percent=200)
+    assert result["ok"] is True
+    assert result["fits_bed"] is False
+
+
 def test_infill_scales_weight() -> None:
     solid = stl_calc.estimate_print(_cube_stl(), infill=1.0)
     sparse = stl_calc.estimate_print(_cube_stl(), infill=0.15)

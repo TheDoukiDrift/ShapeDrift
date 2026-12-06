@@ -8,7 +8,8 @@
   <h1 id="stl-title" class="mt-2">Печать по STL</h1>
   <p class="mt-2 max-w-prose text-ink-2">
     Загрузите модель, выберите материал и параметры печати — сервер оценит вес,
-    время и стоимость. Файл никуда не сохраняется: это предварительная смета.
+    время и стоимость. При расчёте файл не сохраняется; при добавлении в
+    корзину исходный STL хранится в закрытой части магазина.
   </p>
 
   {# Честная подпись: расчёт без слайсинга, итог подтверждается при приёме заказа. #}
@@ -27,10 +28,30 @@
     <div class="md:col-span-2">
       <h2 id="stl-form-title" class="font-heading text-xl font-bold">Модель и параметры</h2>
       <p class="mt-1 text-sm text-ink-2">
-        Принимается STL до {{ max_upload_mb }} МиБ. Поверхность должна быть замкнутой,
-        а габариты — влезать в стол 200 × 200 × 200 мм.
+        Принимается STL до {{ max_upload_mb }} МиБ. Для точной оценки предпочтительна замкнутая
+        модель. Область печати — {{ bed_mm }} × {{ bed_mm }} × {{ bed_mm }} мм.
       </p>
     </div>
+
+    <p>
+      <label class="label" for="scale_percent">Масштаб, %</label>
+      <input class="field" id="scale_percent" name="scale_percent" type="number"
+             value="100" min="{{ min_scale }}" max="{{ max_scale }}" step="1" required>
+      <span class="hint">100 % — исходный размер. Пропорции по X, Y и Z сохраняются.</span>
+    </p>
+
+    <section class="md:col-span-2" aria-labelledby="stl-preview-title">
+      <h3 id="stl-preview-title" class="font-heading font-bold">Предпросмотр модели</h3>
+      <div id="stl-preview" class="panel mt-2" data-bed="{{ bed_mm }}"
+           data-max-bytes="{{ max_upload_mb * 1024 * 1024 }}"
+           style="width:100%;height:clamp(230px,48vw,420px)" hidden></div>
+      <p class="hint" id="stl-preview-status" aria-live="polite">Выберите STL для просмотра без загрузки на сервер.</p>
+      <p class="hint" id="stl-preview-size" aria-live="polite"></p>
+      <div class="mt-2" id="stl-preview-controls" hidden>
+        <button class="btn btn--ghost btn--sm" type="button" id="stl-preview-reset">Сбросить ракурс</button>
+        <span class="hint">Перетаскивание — поворот; колесо или жест двумя пальцами — приближение.</span>
+      </div>
+    </section>
 
     <div class="md:col-span-2">
       <label class="label" for="file">STL-файл</label>
@@ -77,6 +98,7 @@
     </p>
     <p class="mt-2 text-sm text-ink-2" id="stl-caption">Загрузите модель, чтобы увидеть оценку.</p>
     <div id="stl-details" class="mt-4 hidden text-sm"></div>
+    <button id="stl-add" class="btn btn--primary mt-4" type="button" hidden>В корзину</button>
     <div id="stl-error" class="form-error mt-4 hidden" role="alert"></div>
   </div>
 
@@ -118,12 +140,22 @@
     var form = document.getElementById('stl-form');
     if (!form) return;
 
+    import({{ asset_url('js/stl-preview.js')|tojson }})
+      .then(function (module) { if (form.isConnected) module.initPreview(form); })
+      .catch(function () {
+        form.querySelector('#stl-preview-status').textContent =
+          '3D-превью недоступно. Рассчитать модель всё равно можно.';
+      });
+
     var priceEl = document.getElementById('stl-price');
     var captionEl = document.getElementById('stl-caption');
     var detailsEl = document.getElementById('stl-details');
     var errorEl = document.getElementById('stl-error');
     var statusEl = document.getElementById('stl-status');
     var submitBtn = form.querySelector('button[type="submit"]');
+    var addBtn = document.getElementById('stl-add');
+    var revision = 0;
+    var currentEstimate = null;
 
     var PLACEHOLDER = 'Загрузите модель, чтобы увидеть оценку.';
 
@@ -136,6 +168,9 @@
     }
 
     function showPlaceholder() {
+      revision++;
+      currentEstimate = null;
+      addBtn.hidden = true;
       priceEl.textContent = '—';
       captionEl.textContent = PLACEHOLDER;
       detailsEl.textContent = '';
@@ -160,11 +195,12 @@
       errorEl.textContent = '';
       errorEl.classList.add('hidden');
 
-      priceEl.textContent = num(data.price_rub, 0) + ' ₽';
+      priceEl.textContent = num(data.price_rub, 2) + ' ₽';
       captionEl.textContent =
         'Оценка по геометрии модели. Итог подтверждаем при приёме заказа.';
 
       detailsEl.textContent = '';
+      addRow('Масштаб', num(data.scale_percent, 0) + ' %');
       addRow('Вес', num(data.weight_g, 1) + ' г');
       addRow('Время печати', num(data.time_min, 0) + ' мин');
 
@@ -197,13 +233,17 @@
 
     form.addEventListener('submit', function (event) {
       event.preventDefault();
+      currentEstimate = null;
+      addBtn.hidden = true;
+      var requestedRevision = ++revision;
+      var requestData = new FormData(form);
 
       if (submitBtn) submitBtn.disabled = true;
       statusEl.textContent = 'Считаем модель…';
 
       fetch(form.action, {
         method: 'POST',
-        body: new FormData(form),
+        body: requestData,
         headers: { 'Accept': 'application/json' }
       })
         .then(function (response) {
@@ -212,14 +252,21 @@
           });
         })
         .then(function (result) {
+          if (requestedRevision !== revision || !form.isConnected) return;
           if (result.data && result.data.ok) {
             showResult(result.data);
+            if (result.data.fits_bed) {
+              currentEstimate = requestData;
+              addBtn.hidden = false;
+            }
           } else {
             showError((result.data && result.data.error) || 'Не удалось рассчитать модель.');
           }
         })
         .catch(function () {
-          showError('Сервис расчёта недоступен. Попробуйте ещё раз.');
+          if (requestedRevision === revision) {
+            showError('Сервис расчёта недоступен. Попробуйте ещё раз.');
+          }
         })
         .finally(function () {
           if (submitBtn) submitBtn.disabled = false;
@@ -227,6 +274,35 @@
         });
     });
 
+    addBtn.addEventListener('click', async function () {
+      if (!currentEstimate || !form.reportValidity() || addBtn.disabled) return;
+      var requestedRevision = revision;
+      addBtn.disabled = submitBtn.disabled = true;
+      try {
+        var response = await fetch('/stl/cart', {
+          method: 'POST',
+          body: currentEstimate,
+          headers: { 'Accept': 'application/json' }
+        });
+        var data = await response.json();
+        if (response.ok && data.ok) {
+          if (form.isConnected) window.location.assign('/cart');
+        } else if (requestedRevision === revision) {
+          errorEl.textContent = data.error || 'Не удалось добавить модель в корзину.';
+          errorEl.classList.remove('hidden');
+        }
+      } catch {
+        if (requestedRevision === revision) {
+          errorEl.textContent = 'Корзина недоступна. Попробуйте ещё раз.';
+          errorEl.classList.remove('hidden');
+        }
+      } finally {
+        addBtn.disabled = submitBtn.disabled = false;
+      }
+    });
+
+    form.addEventListener('input', showPlaceholder);
+    form.addEventListener('change', showPlaceholder);
     form.addEventListener('reset', showPlaceholder);
   })();
 </script>

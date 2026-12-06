@@ -68,6 +68,9 @@
                       <span class="block text-ink-2">
                         {{ item.variant_label }} · {{ item.qty }} × {{ item.price|money }} ₽
                       </span>
+                      {% if item.stl_id %}
+                      <a class="block underline" href="/admin/orders/{{ order.id }}/stl/{{ item.stl_id }}">Скачать оригинал STL</a>
+                      {% endif %}
                     </span>
                   </li>
                   {% endfor %}

@@ -46,7 +46,7 @@
             </td>
             <td class="tabular-nums">{{ line.price|money }} ₽</td>
             <td class="tabular-nums">
-              {% if line.available %}
+              {% if line.available and not line.stl_id %}
               <form method="post" action="/cart/change" class="flex items-center gap-2"
                     hx-post="/cart/change" hx-trigger="change"
                     hx-target="#cart-content" hx-swap="outerHTML">
@@ -64,10 +64,13 @@
             </td>
             <td class="tabular-nums">{{ line.line_total|money }} ₽</td>
             <td>
-              <form method="post" action="/cart/remove"
-                    hx-post="/cart/remove" hx-target="#cart-content" hx-swap="outerHTML">
+              {% set remove_url = '/stl/cart/' ~ line.stl_id ~ '/remove' if line.stl_id else '/cart/remove' %}
+              <form method="post" action="{{ remove_url }}"
+                    hx-post="{{ remove_url }}" hx-target="#cart-content" hx-swap="outerHTML">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                {% if not line.stl_id %}
                 <input type="hidden" name="variant_id" value="{{ line.variant_id }}">
+                {% endif %}
                 <button type="submit" class="btn btn--ghost btn--sm"
                         aria-label="{{ t('cart.remove_aria', name=line.name) }}">{{ t('cart.remove') }}</button>
               </form>

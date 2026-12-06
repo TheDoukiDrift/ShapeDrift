@@ -25,12 +25,13 @@ import re
 import uuid
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend import (
@@ -45,6 +46,7 @@ from backend import (
     photos,
     security,
     shop,
+    stl_orders,
 )
 from backend.config import DATABASE_URL, HOST, PORT
 from backend.database import connection, health_check
@@ -327,12 +329,12 @@ def _cart_badge_count(request: Request, payload: dict) -> int | None:
                         (int(uid),),
                     )
                     row = cur.fetchone()
-                return int(row["total"] or 0)
+                return int(row["total"] or 0) + stl_orders.count(conn, uid=int(uid))
 
             cart_id = guest_cart.find_guest_cart(conn, token)
             if cart_id is None:
                 return None
-            return guest_cart.count_items(conn, cart_id)
+            return guest_cart.count_items(conn, cart_id) + stl_orders.count(conn, cart_id=cart_id)
     except Exception:  # noqa: BLE001 — значок не должен ломать витрину
         return None
 
@@ -436,7 +438,8 @@ def _user_cart_rows(conn, user_id: int) -> list[dict]:
     """
     with conn.cursor() as cur:
         cur.execute(_USER_CART_SQL, (int(user_id),))
-        return [dict(row) for row in cur.fetchall()]
+        rows = [dict(row) for row in cur.fetchall()]
+    return rows + stl_orders.cart_rows(conn, uid=user_id)
 
 
 def _points_balance(conn, user_id: int) -> int:
@@ -535,9 +538,10 @@ def _cart_lines(rows: list[dict], lang: str) -> list[dict]:
         lines.append(
             {
                 "variant_id": row.get("variant_id"),
+                "stl_id": row.get("stl_id"),
                 "product_id": row.get("product_id"),
                 "name": _product_label(row, lang),
-                "label": f"{row.get('material', '')} / {row.get('color', '')}",
+                "label": row.get("custom_label") or f"{row.get('material', '')} / {row.get('color', '')}",
                 "photo": row.get("photo"),
                 "qty": qty,
                 "price": price,
@@ -559,7 +563,11 @@ def _cart_rows_for(request: Request, conn, uid, token: str | None = None) -> lis
     if not token:
         return []
     cart_id = guest_cart.find_guest_cart(conn, token)
-    return guest_cart.get_items(conn, cart_id) if cart_id else []
+    return _guest_rows(conn, cart_id) if cart_id else []
+
+
+def _guest_rows(conn, cart_id):
+    return guest_cart.get_items(conn, cart_id) + stl_orders.cart_rows(conn, cart_id=cart_id)
 
 
 def _is_htmx(request: Request) -> bool:
@@ -932,7 +940,7 @@ def cart_view(request: Request):
             token = _guest_token(request)
             if token:
                 new_token, cart_id = guest_cart.ensure_guest_cart(conn, token)
-                rows = guest_cart.get_items(conn, cart_id)
+                rows = _guest_rows(conn, cart_id)
 
         lines = _cart_lines(rows, lang)
         context = _cart_context(conn, uid, lines)
@@ -1647,9 +1655,7 @@ def _admin_products_context(
 def _admin_orders_context(conn, *, error: str | None = None) -> dict:
     """Все заказы магазина с телефоном покупателя и переходами статусов.
 
-    Состав заказов читается вторым запросом сразу для всех заказов:
-    список остаётся одним SQL на orders и одним на order_items, без
-    запроса на каждую строку (N+1).
+    Товарные и STL-позиции читаются сразу для всех заказов, без N+1.
     """
     with conn.cursor() as cur:
         cur.execute(_ADMIN_ORDERS_SQL)
@@ -1664,6 +1670,8 @@ def _admin_orders_context(conn, *, error: str | None = None) -> dict:
             for row in cur.fetchall():
                 item = dict(row)
                 items_by_order[int(item["order_id"])].append(item)
+        for item in stl_orders.order_items(conn, list(items_by_order)):
+            items_by_order[item["order_id"]].append(item)
 
     return {
         "orders": orders,
@@ -2052,24 +2060,21 @@ def stl_page(request: Request):
             "infill": STL_DEFAULT_INFILL,
             "machine_hour": stl_calc.MACHINE_HOUR_RATE_RUB,
             "max_upload_mb": stl_calc.MAX_UPLOAD_BYTES // (1024 * 1024),
+            "bed_mm": stl_calc.BED_MM,
+            "min_scale": stl_calc.MIN_SCALE_PERCENT,
+            "max_scale": stl_calc.MAX_SCALE_PERCENT,
         },
     )
 
 
-@app.post("/stl/estimate", name="stl_estimate")
-async def stl_estimate(
+async def _stl_submission(
     file: UploadFile = File(...),
     material: str = Form("PLA"),
     layer_height: str = Form("0.2"),
     infill: str = Form("0.15"),
-    _: None = Depends(security.require_csrf),
+    scale_percent: str = Form("100"),
 ):
-    """Оценить вес, время и цену печати по загруженному STL.
-
-    Ничего не сохраняется: это предварительная смета, заказ оформляется
-    отдельным шагом после согласования. Успех — JSON результата (200),
-    ошибка ввода или геометрии — тот же JSON с ``ok: false`` и 400.
-    """
+    """Проверить и пересчитать файл и параметры, не записывая их в БД."""
     stl_calc = _stl_calc()
 
     # Коды материалов сравниваются без учёта регистра, в ответе используется
@@ -2077,41 +2082,131 @@ async def stl_estimate(
     codes = {code.upper(): code for code in stl_calc.MATERIALS}
     code = codes.get((material or "").strip().upper())
     if code is None:
-        return JSONResponse(
-            {"ok": False, "error": f"Неизвестный материал: {material}"},
-            status_code=400,
-        )
+        return {"ok": False, "error": "Неизвестный материал печати"}, None
 
     try:
         layer = float((layer_height or "").strip().replace(",", "."))
         fill = float((infill or "").strip().replace(",", "."))
+        scale = int(scale_percent)
     except ValueError:
-        return JSONResponse(
-            {"ok": False, "error": "Высота слоя и заполнение должны быть числами"},
-            status_code=400,
-        )
+        return {"ok": False, "error": "Укажите числа для высоты слоя, заполнения и целый процент масштаба"}, None
 
     # Читаем на байт больше предела: так превышение видно без загрузки
     # всего файла в память.
     limit = stl_calc.MAX_UPLOAD_BYTES
     data = await file.read(limit + 1)
     if not data:
-        return JSONResponse(
-            {"ok": False, "error": "Файл пуст"}, status_code=400
-        )
+        return {"ok": False, "error": "Файл пуст"}, None
     if len(data) > limit:
+        return {"ok": False, "error": f"Файл больше {limit // (1024 * 1024)} МиБ"}, None
+
+    result = await run_in_threadpool(
+        stl_calc.estimate_print, data, material=code, layer_height=layer,
+        infill=fill, scale_percent=scale,
+    )
+    if not result["ok"]:
+        return result, None
+    filename = (file.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
+    filename = re.sub(r"[\x00-\x1f\x7f]", "", filename).strip()
+    filename = (filename[:-4] if filename.lower().endswith(".stl") else filename)[:120]
+    return result, dict(
+        data=data, filename=f"{filename or 'model'}.stl", material=code,
+        layer=layer, infill=fill, estimate=result,
+    )
+
+
+@app.post("/stl/estimate", name="stl_estimate")
+async def stl_estimate(
+    _: None = Depends(security.require_csrf),
+    submission: tuple = Depends(_stl_submission),
+):
+    """Оценить печать без сохранения файла."""
+    result, _print_data = submission
+    return JSONResponse(result, status_code=200 if result["ok"] else 400)
+
+
+@app.post("/stl/cart", name="stl_cart_add")
+def stl_cart_add(
+    request: Request,
+    _: None = Depends(security.require_csrf),
+    submission: tuple = Depends(_stl_submission),
+):
+    result, print_data = submission
+    if not result["ok"]:
+        return JSONResponse(result, status_code=400)
+    if not result["fits_bed"]:
         return JSONResponse(
-            {
-                "ok": False,
-                "error": f"Файл больше {limit // (1024 * 1024)} МиБ",
-            },
+            {"ok": False, "error": "Модель не помещается в область печати. Уменьшите масштаб."},
             status_code=400,
         )
 
-    result = stl_calc.estimate_print(
-        data, material=code, layer_height=layer, infill=fill
+    uid = _session_payload(request).get("uid")
+    guest_token = None
+    try:
+        with connection() as conn:
+            if uid:
+                if stl_orders.lock_user(conn, int(uid)) is None:
+                    raise ValueError("Аккаунт недоступен. Войдите заново.")
+                print_id = stl_orders.add(conn, uid=int(uid), **print_data)
+            else:
+                _, cart_id = guest_cart.ensure_guest_cart(conn, _guest_token(request))
+                print_id, guest_token = guest_cart.add_stl(conn, cart_id, **print_data)
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=409)
+
+    response = JSONResponse({"ok": True, "id": print_id})
+    if guest_token:
+        _set_cookie(response, guest_cart.GUEST_CART_COOKIE_NAME, guest_token, GUEST_CART_MAX_AGE)
+    return response
+
+
+@app.post("/stl/cart/{print_id}/remove", name="stl_cart_remove")
+def stl_cart_remove(
+    request: Request,
+    print_id: int,
+    _: None = Depends(security.require_csrf),
+):
+    uid = _session_payload(request).get("uid")
+    guest_token = None
+    with connection() as conn:
+        if uid:
+            stl_orders.lock_user(conn, int(uid))
+            removed = stl_orders.remove(conn, print_id, uid=int(uid))
+        else:
+            cart_id = guest_cart.find_guest_cart(conn, _guest_token(request))
+            if cart_id:
+                guest_token = guest_cart.remove_stl(conn, cart_id, print_id)
+            removed = guest_token is not None
+        if not removed:
+            raise HTTPException(status_code=404, detail="Позиция STL не найдена")
+        response = (
+            _cart_partial_response(request, conn, uid, token=guest_token)
+            if _is_htmx(request) else RedirectResponse("/cart", status_code=303)
+        )
+    if guest_token:
+        _set_cookie(response, guest_cart.GUEST_CART_COOKIE_NAME, guest_token, GUEST_CART_MAX_AGE)
+    return response
+
+
+@app.get("/admin/orders/{order_id}/stl/{print_id}", name="admin_stl_download")
+def admin_stl_download(request: Request, order_id: int, print_id: int):
+    with connection() as conn:
+        guard = _admin_guard(request, conn)
+        if guard is not None:
+            return guard
+        model = stl_orders.download(conn, order_id, print_id)
+    if model is None:
+        raise HTTPException(status_code=404, detail="Модель не найдена")
+    filename = quote(model["filename"], safe="")
+    return Response(
+        model["data"],
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": f"attachment; filename=\"model.stl\"; filename*=UTF-8''{filename}",
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
-    return JSONResponse(result, status_code=200 if result.get("ok") else 400)
 
 
 # --- Документы магазина (глава 8 методички) --------------------------------

@@ -49,7 +49,7 @@ from psycopg import pq
 from psycopg.rows import dict_row
 
 import backend.main as main
-from backend import config, guest_cart, security, shop
+from backend import config, guest_cart, security, shop, stl_orders
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PG_ROOT = Path("/tmp/opencode/pg-shop")
@@ -321,6 +321,185 @@ def _stock(conn, variant_id: int) -> int:
             "SELECT stock FROM product_variants WHERE id = %s", (variant_id,)
         )
         return cur.fetchone()["stock"]
+
+
+def _upload_print(client, name="model.stl", *, scale=50, csrf=True):
+    import trimesh
+
+    client.get("/stl")
+    session = security.read_payload(client.cookies[security.SESSION_COOKIE_NAME])
+    fields = {"scale_percent": str(scale), "price_rub": "0.01"}
+    if csrf:
+        fields["csrf_token"] = session["_csrf"]
+    model = trimesh.creation.box(extents=(40, 30, 20)).export(file_type="stl")
+    response = client.post(
+        "/stl/cart", data=fields, files={"file": (name, model, "model/stl")}
+    )
+    return response, model
+
+
+def test_stl_guest_merges_into_mixed_order_and_stays_private(web, dsn):
+    with psycopg.connect(dsn, row_factory=dict_row) as db:
+        db.execute((PROJECT_ROOT / "database/admin_schema.sql").read_text())
+        _, variant = _add_product(db, stock=5)
+
+    added, model = _upload_print(web, "print-mixed.stl")
+    assert added.status_code == 200
+    print_id = added.json()["id"]
+    assert "print-mixed.stl" in web.get("/cart").text
+
+    guest_session = security.read_payload(web.cookies[security.SESSION_COOKIE_NAME])
+    guest_csrf = guest_session["_csrf"]
+    other = TestClient(main.app)
+    other.get("/stl")
+    other_csrf = security.read_payload(other.cookies[security.SESSION_COOKIE_NAME])["_csrf"]
+    assert other.post(f"/stl/cart/{print_id}/remove", data={"csrf_token": other_csrf},
+                      follow_redirects=False).status_code == 404
+
+    with psycopg.connect(dsn, row_factory=dict_row) as db:
+        item = db.execute("SELECT price, data, order_id FROM stl_prints WHERE id = %s",
+                          (print_id,)).fetchone()
+        assert item["data"] == model
+        # 0.558 г × 18 ₽/г + 5 мин × 2.50 ₽/мин.
+        assert item["price"] == Decimal("22.54")
+        assert item["order_id"] is None
+
+    login = web.post("/login", data={"phone": f"+79{uuid.uuid4().int % 10**9:09d}",
+                                    "code": "123456", "csrf_token": guest_csrf},
+                     follow_redirects=False)
+    assert login.status_code == 303
+    csrf = security.read_payload(web.cookies[security.SESSION_COOKIE_NAME])["_csrf"]
+    assert "print-mixed.stl" in web.get("/cart").text
+    web.post("/cart/add", data={"csrf_token": csrf, "variant_id": variant, "quantity": 1},
+             follow_redirects=False)
+
+    form = {"csrf_token": csrf, "recipient_name": "Демо", "address": "Учебная",
+            "checkout_token": str(uuid.uuid4())}
+    action = lambda: web.post("/cart/checkout", data=form, follow_redirects=False)
+    order = action()
+    assert order.status_code == 303
+    assert action().headers["location"] == order.headers["location"]
+    assert "print-mixed.stl" in web.get(order.headers["location"]).text
+    order_id = int(order.headers["location"].rsplit("/", 1)[1])
+    download = f"/admin/orders/{order_id}/stl/{print_id}"
+    assert web.get(download, follow_redirects=False).status_code == 303
+    with psycopg.connect(dsn, row_factory=dict_row) as db:
+        assert db.execute("SELECT total FROM orders WHERE id = %s",
+                          (order_id,)).fetchone()["total"] == Decimal("122.54")
+        assert _stock(db, variant) == 4
+        assert shop.cancel_order(db, order_id, by_admin=True)
+        assert _stock(db, variant) == 5
+        sid = db.execute("INSERT INTO admin_sessions DEFAULT VALUES RETURNING id").fetchone()["id"]
+    other.cookies.set(main.ADMIN_SESSION_COOKIE, security.sign_payload({"sid": str(sid)}))
+    assert other.get(f"/admin/orders/{order_id + 1}/stl/{print_id}").status_code == 404
+    assert download in other.get("/admin/orders").text
+    response = other.get(download)
+    assert response.content == model
+    assert response.headers["content-disposition"].startswith("attachment;")
+    assert response.headers["cache-control"] == "private, no-store"
+
+
+def test_stl_cart_rejects_bad_csrf_and_overflow(web):
+    assert _upload_print(web, csrf=False)[0].status_code == 403
+    response, _ = _upload_print(web, "too-big.stl", scale=1000)
+    assert response.status_code == 400
+    assert "too-big.stl" not in web.get("/cart").text
+
+
+def test_stl_cart_limit_and_removal(web, dsn):
+    for name in ("first.stl", "second.stl", "third.stl"):
+        response, _ = _upload_print(web, name)
+        assert response.status_code == 200
+        if name == "first.stl":
+            first = response.json()["id"]
+    assert _upload_print(web, "fourth.stl")[0].status_code == 409
+    session = security.read_payload(web.cookies[security.SESSION_COOKIE_NAME])
+    response = web.post(f"/stl/cart/{first}/remove", data={"csrf_token": session["_csrf"]},
+                        follow_redirects=False)
+    assert response.status_code == 303
+    with psycopg.connect(dsn) as db:
+        assert db.execute("SELECT 1 FROM stl_prints WHERE id = %s", (first,)).fetchone() is None
+    assert _upload_print(web, "fourth.stl")[0].status_code == 200
+
+
+def test_stl_estimate_does_not_store_and_failed_checkout_keeps_only_stl(web, dsn):
+    import trimesh
+
+    web.get("/stl")
+    csrf = security.read_payload(web.cookies[security.SESSION_COOKIE_NAME])["_csrf"]
+    model = trimesh.creation.box(extents=(20, 20, 20)).export(file_type="stl")
+    with psycopg.connect(dsn) as db:
+        before = db.execute("SELECT count(*) FROM stl_prints").fetchone()[0]
+    assert web.post("/stl/estimate", data={"csrf_token": csrf},
+                    files={"file": ("unpersisted.stl", model, "model/stl")}).status_code == 200
+    with psycopg.connect(dsn) as db:
+        assert db.execute("SELECT count(*) FROM stl_prints").fetchone()[0] == before
+
+    web.post("/login", data={"phone": f"+79{uuid.uuid4().int % 10**9:09d}",
+                            "code": "123456", "csrf_token": csrf}, follow_redirects=False)
+    added, _ = _upload_print(web, "print-only.stl")
+    print_id = added.json()["id"]
+    session = security.read_payload(web.cookies[security.SESSION_COOKIE_NAME])
+    form = {"csrf_token": session["_csrf"], "recipient_name": "Демо", "address": "Учебная",
+            "checkout_token": str(uuid.uuid4()), "points_to_spend": 999}
+    assert web.post("/cart/checkout", data=form, follow_redirects=False).status_code == 200
+    with psycopg.connect(dsn, row_factory=dict_row) as db:
+        row = db.execute("SELECT user_id, order_id, data FROM stl_prints WHERE id = %s",
+                         (print_id,)).fetchone()
+        assert row["user_id"] == session["uid"]
+        assert row["order_id"] is None
+        assert row["data"]
+    form["points_to_spend"] = 0
+    response = web.post("/cart/checkout", data=form, follow_redirects=False)
+    assert response.status_code == 303
+    assert "print-only.stl" in web.get(response.headers["location"]).text
+
+
+def test_stl_cleanup_removes_only_expired_guest_files(web, dsn):
+    expired, _ = _upload_print(web, "expired.stl")
+    active, _ = _upload_print(TestClient(main.app), "active.stl")
+    expired_id, active_id = expired.json()["id"], active.json()["id"]
+    with psycopg.connect(dsn, row_factory=dict_row) as db:
+        db.execute(
+            """UPDATE guest_carts SET created_at = now() - interval '2 days',
+                   expires_at = now() - interval '1 day'
+               WHERE id = (SELECT guest_cart_id FROM stl_prints WHERE id = %s)""",
+            (expired_id,),
+        )
+        uid = _add_user(db)
+        token = web.cookies[guest_cart.GUEST_CART_COOKIE_NAME]
+        assert guest_cart.merge_on_login(db, token, uid) == 0
+        assert stl_orders.prune_expired_guests(db) == 1
+        rows = db.execute("SELECT id FROM stl_prints WHERE id = ANY(%s)",
+                          ([expired_id, active_id],)).fetchall()
+        assert rows == [{"id": active_id}]
+
+
+def test_stl_prints_schema_rejects_invalid_print_parameters(conn) -> None:
+    user_id = _add_user(conn)
+
+    def insert(layer: str = "0.2", infill: str = "0.15") -> None:
+        conn.execute(
+            "INSERT INTO stl_prints "
+            "(user_id, filename, material, scale_percent, layer_height, infill, "
+            " dimensions_mm, price, data) "
+            "VALUES (%s, 'model.stl', 'PLA', 100, %s, %s, %s::jsonb, 1.00, %s)",
+            (user_id, layer, infill, '{"x": 1, "y": 1, "z": 1}', b"x"),
+        )
+
+    # Диапазоны те же, что проверяет stl_calc: 0.05–0.8 мм и 0–1.
+    with pytest.raises(psycopg.errors.CheckViolation):
+        with conn.transaction():
+            insert(layer="0.01")
+    with pytest.raises(psycopg.errors.CheckViolation):
+        with conn.transaction():
+            insert(infill="1.01")
+
+    insert()
+    row = conn.execute(
+        "SELECT count(*) AS total FROM stl_prints WHERE user_id = %s", (user_id,)
+    ).fetchone()
+    assert row["total"] == 1
 
 
 def _balance(conn, user_id: int) -> int:

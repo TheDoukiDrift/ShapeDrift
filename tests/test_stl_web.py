@@ -73,6 +73,25 @@ def test_stl_page_lists_material_tariffs() -> None:
     assert "машинного часа" in response.text
 
 
+def test_stl_page_offers_scale_and_local_preview() -> None:
+    body = TestClient(main.app).get("/stl").text
+    assert 'name="scale_percent"' in body
+    assert 'id="stl-preview"' in body
+    assert "/static/js/stl-preview.js" in body
+
+
+def test_estimate_uses_scale_from_form() -> None:
+    client, token = _client_with_csrf()
+    result = client.post(
+        "/stl/estimate",
+        data={"csrf_token": token, "scale_percent": "50"},
+        files={"file": ("cube.stl", _cube_stl(), "model/stl")},
+    )
+    assert result.status_code == 200
+    assert result.json()["dimensions_mm"] == {"x": 10, "y": 10, "z": 10}
+    assert result.json()["scale_percent"] == 50
+
+
 # --- Смета ------------------------------------------------------------------
 
 

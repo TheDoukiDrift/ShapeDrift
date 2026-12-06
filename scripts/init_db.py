@@ -58,6 +58,7 @@ SHOP_TABLES = (
     "guest_cart_items",
     "orders",
     "order_items",
+    "stl_prints",
     "points_ledger",
 )
 

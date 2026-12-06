@@ -69,6 +69,7 @@ from decimal import ROUND_FLOOR, Decimal
 from typing import Any
 
 import psycopg
+from backend import stl_orders
 from psycopg import Connection
 from psycopg.rows import dict_row
 
@@ -200,6 +201,7 @@ def _insert_order(
     points_spent: int,
     points_earned: int,
     items: list[dict[str, Any]],
+    print_ids: list[int],
 ) -> dict[str, Any]:
     """Вставить заказ и всё, что меняется вместе с ним, в текущей транзакции."""
     with conn.cursor(row_factory=dict_row) as cur:
@@ -224,6 +226,7 @@ def _insert_order(
         )
         order = dict(cur.fetchone())
         order_id = order["id"]
+        stl_orders.move_to_order(conn, user_id, order_id, print_ids)
 
         cur.executemany(
             """
@@ -326,7 +329,16 @@ def checkout(
         # Порядок позиций заказа остаётся прежним: по variant_id.
         items = sorted((dict(row) for row in rows), key=lambda row: row["variant_id"])
 
-        # Пока ждали блокировку строк вариантов, параллельный запрос с тем же
+        # Блокируем аккаунт после вариантов: он также сериализует изменения
+        # STL-корзины и заказы, состоящие только из услуг.
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "SELECT points_balance FROM users WHERE id = %s FOR NO KEY UPDATE",
+                (user_id,),
+            )
+            user_row = cur.fetchone()
+
+        # Пока ждали блокировки, параллельный запрос с тем же
         # токеном мог успеть зафиксировать заказ (и очистить корзину). Тогда
         # повторная отправка формы должна вернуть его, а не «корзина пуста».
         existing = _fetch_order_by_token(conn, token)
@@ -335,7 +347,8 @@ def checkout(
                 raise ValueError("checkout_token уже использован другим покупателем")
             return _with_positions(conn, existing)
 
-        if not items:
+        print_items = stl_orders.cart_rows(conn, uid=user_id)
+        if not items and not print_items:
             raise ValueError("Корзина пуста")
 
         # Скрытый товар не продаётся, но и не выбрасывается из корзины молча:
@@ -359,17 +372,9 @@ def checkout(
                 )
 
         goods_total = sum(
-            (item["price"] * item["qty"] for item in items), Decimal("0")
+            (item["price"] * item["qty"] for item in items + print_items), Decimal("0")
         )
 
-        # Баланс блокируется на время проверки и списания: два одновременных
-        # заказа одного покупателя не спишут одни и те же баллы дважды.
-        with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(
-                "SELECT points_balance FROM users WHERE id = %s FOR UPDATE",
-                (user_id,),
-            )
-            user_row = cur.fetchone()
         if user_row is None:
             raise ValueError("Покупатель не найден")
 
@@ -399,6 +404,7 @@ def checkout(
                     points_spent=points_to_spend,
                     points_earned=points_earned,
                     items=items,
+                    print_ids=[row["stl_id"] for row in print_items],
                 )
         except psycopg.errors.UniqueViolation:
             # Параллельный запрос с тем же токеном успел вставить заказ первым
@@ -457,7 +463,8 @@ def order_positions(conn: Connection, order_id: int) -> list[dict[str, Any]]:
             """,
             (order_id,),
         )
-        return [dict(row) for row in cur.fetchall()]
+        items = [dict(row) for row in cur.fetchall()]
+    return items + stl_orders.order_items(conn, [order_id])
 
 
 def _refund(conn: Connection, order: dict[str, Any]) -> None:
