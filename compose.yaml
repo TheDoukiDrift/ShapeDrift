@@ -38,13 +38,15 @@ services:
 
   db:
     image: postgres:18
+    ports:
+      - "127.0.0.1:5432:5432"
     environment:
       # Учебный пароль из методички; для чего-то кроме учебной машины — меняйте.
       POSTGRES_PASSWORD: "123"
       POSTGRES_DB: shapedrift
     volumes:
       # Данные базы переживают пересоздание контейнера: без тома они бы исчезли.
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d shapedrift"]
       interval: 5s
