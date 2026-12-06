@@ -65,8 +65,10 @@ test-db: db ## Прогнать тесты при подготовленной �
 shell: ## Открыть оболочку с python315, postgresql_18 и redis
 	nix-shell shell.nix
 
+# podman-compose не пересоздаёт web после пересборки образа с тем же тегом.
 compose-up: ## Поднять web, db и pgAdmin и применить схему
 	$(COMPOSE) up -d --build
+	$(COMPOSE) up -d --force-recreate --no-build web
 	$(COMPOSE) exec -T db sh -c 'until pg_isready -U postgres -d shapedrift >/dev/null 2>&1; do sleep 1; done'
 	$(COMPOSE) exec -T web python scripts/init_db.py
 
