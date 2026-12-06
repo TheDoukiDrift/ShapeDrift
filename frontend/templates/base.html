@@ -52,12 +52,6 @@
           <button class="theme-btn" type="submit" name="lang" value="ru" {% if lang == 'ru' %}aria-current="true"{% endif %}>RU</button>
           <button class="theme-btn" type="submit" name="lang" value="en" {% if lang == 'en' %}aria-current="true"{% endif %}>EN</button>
         </form>
-        {% if current_user %}
-        <form method="post" action="/logout" class="hidden sm:inline-block">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button type="submit" class="theme-btn">{{ t('nav.logout') }}</button>
-        </form>
-        {% endif %}
         <div class="hidden border border-border sm:flex" role="group" aria-label="{{ t('theme.label') }}">
           <button type="button" class="theme-btn" data-theme-set="light"
                   aria-pressed="false" title="{{ t('theme.light') }}">{{ t('theme.light_short') }}</button>
@@ -78,8 +72,19 @@
           {% include "partials/cart_count.html" %}
         </a>
 
+        {% if current_user %}
+        {% if points_balance is not none %}
+        <span class="hidden px-2 py-2 text-sm text-[#E3E4DE]/85 sm:inline-block"
+              title="{{ t('nav.points') }}">{{ t('nav.points') }}: {{ points_balance }}</span>
+        {% endif %}
+        <form method="post" action="/logout" class="hidden sm:inline-block">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="theme-btn">{{ t('nav.logout') }}</button>
+        </form>
+        {% else %}
         <a class="hidden px-2 py-2 text-sm text-[#E3E4DE]/85 transition-colors duration-150 hover:text-[#D9A092] sm:inline-block"
            href="/login">{{ t('nav.login') }}</a>
+        {% endif %}
 
         <details class="nav-details lg:hidden">
           <summary aria-label="{{ t('nav.open_menu') }}">
@@ -95,7 +100,13 @@
                 <li><a class="flex min-h-12 items-center border-b border-border/60 px-2 text-sm hover:text-[#D9A092]" href="/stl">{{ t('nav.stl') }}</a></li>
                 <li><a class="flex min-h-12 items-center border-b border-border/60 px-2 text-sm hover:text-[#D9A092]" href="/orders">{{ t('nav.orders') }}</a></li>
                 <li><a class="flex min-h-12 items-center border-b border-border/60 px-2 text-sm hover:text-[#D9A092]" href="/cart">{{ t('nav.cart') }}</a></li>
-                <li><a class="flex min-h-12 items-center px-2 text-sm hover:text-[#D9A092]" href="/login">{{ t('nav.login') }}</a></li>
+                {% if current_user %}
+                <li class="flex min-h-12 items-center border-b border-border/60 px-2 text-sm text-[#E3E4DE]/85">
+                  {{ t('nav.points') }}: {{ points_balance if points_balance is not none else 0 }}
+                </li>
+                {% else %}
+                <li><a class="flex min-h-12 items-center border-b border-border/60 px-2 text-sm hover:text-[#D9A092]" href="/login">{{ t('nav.login') }}</a></li>
+                {% endif %}
               </ul>
             </nav>
             <div class="mt-3 flex border border-border sm:hidden" role="group" aria-label="{{ t('theme.menu_label') }}">

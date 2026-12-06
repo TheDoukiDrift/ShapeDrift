@@ -338,6 +338,35 @@ def _upload_print(client, name="model.stl", *, scale=50, csrf=True):
     return response, model
 
 
+def test_header_switches_login_to_points_and_logout(web, dsn) -> None:
+    phone = f"+79{uuid.uuid4().int % 10**9:09d}"
+    with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as db:
+        user_id = db.execute(
+            "INSERT INTO users (phone, points_balance) VALUES (%s, 42) RETURNING id",
+            (phone,),
+        ).fetchone()["id"]
+    try:
+        web.cookies.set(
+            security.SESSION_COOKIE_NAME,
+            security.sign_payload({"uid": user_id, "role": "buyer"}),
+        )
+        body = web.get("/").text
+    finally:
+        with psycopg.connect(dsn, autocommit=True) as db:
+            db.execute("DELETE FROM users WHERE id = %s", (user_id,))
+
+    assert 'href="/login"' not in body
+    assert 'action="/logout"' in body
+    assert "Баллы: 42" in body
+
+
+def test_header_for_guest_keeps_login_without_logout(web) -> None:
+    body = web.get("/").text
+    assert 'href="/login"' in body
+    assert 'action="/logout"' not in body
+    assert "Баллы:" not in body
+
+
 def test_stl_guest_merges_into_mixed_order_and_stays_private(web, dsn):
     with psycopg.connect(dsn, row_factory=dict_row) as db:
         db.execute((PROJECT_ROOT / "database/admin_schema.sql").read_text())

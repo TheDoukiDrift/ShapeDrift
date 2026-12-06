@@ -183,6 +183,8 @@ def _template_context(
     # готовый cart_count, поэтому повторный SQL не выполняется.
     if "cart_count" not in ctx:
         ctx["cart_count"] = _cart_badge_count(request, payload)
+    if "points_balance" not in ctx:
+        ctx["points_balance"] = _buyer_points(request, payload)
     return ctx, payload, existing
 
 
@@ -297,6 +299,23 @@ def _delete_cookie(response: Response, name: str) -> None:
 def _guest_token(request: Request) -> str | None:
     """Подписанный токен гостевой корзины из cookie (без проверки записи)."""
     return request.cookies.get(guest_cart.GUEST_CART_COOKIE_NAME)
+
+
+def _buyer_points(request: Request, payload: dict) -> int | None:
+    """Баланс баллов для шапки витрины; None — считать нечего.
+
+    Админка не показывает покупательскую шапку, поэтому её страницы не
+    делают лишний запрос. Ошибка базы скрывает только число: страница и
+    остальные элементы шапки должны оставаться рабочими.
+    """
+    uid = payload.get("uid")
+    if not uid or request.url.path.startswith("/admin"):
+        return None
+    try:
+        with connection() as conn:
+            return _points_balance(conn, int(uid))
+    except Exception:  # noqa: BLE001 — баланс не должен ломать витрину
+        return None
 
 
 def _cart_badge_count(request: Request, payload: dict) -> int | None:
