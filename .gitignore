@@ -33,6 +33,7 @@ docs/*
 !docs/Отчёт_УП02_Порубов_КЮ.pdf
 REPORT_CHANGES.md
 !docs/Диаграммы-раздел2.drawio
+!docs/ОТЧЁТ-полный-по-проекту.md
 
 # Дампы БД и бэкапы
 *.dump
@@ -44,3 +45,7 @@ REPORT_CHANGES.md
 *.swp
 .playwright-mcp/
 Pract.zip
+
+# Сторонний
+Side/*
+work/*
